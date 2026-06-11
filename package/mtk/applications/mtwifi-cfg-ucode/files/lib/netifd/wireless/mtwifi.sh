@@ -20,7 +20,6 @@
 
 'use strict';
 
-import * as fs from 'fs';
 import * as l1parser from 'l1parser';
 import * as datconf from 'datconf';
 
@@ -28,6 +27,7 @@ import { defs, schemas } from 'mtwifi.defaults';
 import * as netifd from 'mtwifi.netifd';
 import * as cfg from 'mtwifi.config';
 import * as driver from 'mtwifi.driver';
+import * as wpad from 'mtwifi.wpad';
 import { log, with_lock } from 'mtwifi.utils';
 
 const LOCK_FILE = "/var/lock/mtwifi.lock";
@@ -133,6 +133,7 @@ function handle_setup(data) {
         let cur_dev = all_devs[cur_devname];
 
         if (cur_dev) {
+            wpad.teardown(cur_dev);
             cfg.down(cur_devname, all_devs);
         }
 
@@ -180,6 +181,8 @@ function handle_setup(data) {
         let mode = config.mode;
 
         if (mode == "ap") {
+            config.dtim_period ??= int(defs.AP_CFGS.DtimPeriod);
+
             if (ap_idx >= MAX_AP_VIFS) {
                 log.warn(`[Setup] Drop AP interface ${iface_data.name}: ` +
                     `max AP vif count ${MAX_AP_VIFS} reached`);
@@ -215,11 +218,28 @@ function handle_setup(data) {
     }
 
     /*****          Set up vifs        *******/
-    // Configure DAT for the active interfaces.
-    if (!cfg.setup(data, all_devs)) {
+    // Configure DAT and wpad for the active interfaces.
+    if (!wpad.enabled()) {
+        netifd.setup_failed("WPAD_NOT_FOUND");
         l1.close();
         return;
     }
+
+    wpad.teardown(cur_dev);
+
+    if (!cfg.setup(data, all_devs)) {
+        netifd.setup_failed("DAT_SETUP_FAILED");
+        l1.close();
+        return;
+    }
+
+    if (!wpad.setup(data, cur_dev)) {
+        wpad.teardown(cur_dev);
+        driver.ifdown(cur_dev.main_ifname);
+        l1.close();
+        return;
+    }
+
     // notify netifd to setup
     netifd.set_up();
 
@@ -232,6 +252,12 @@ function handle_setup(data) {
 function handle_teardown() {
     let l1 = l1parser.open();
     let all_devs = l1.getall();
+    let cur_dev = cur_devname ? all_devs[cur_devname] : null;
+
+    if (cur_dev)
+        wpad.teardown(cur_dev);
+
+    // netifd removes vifs. This path only clears driver and wpad state.
     // TODO: teardown logic may still be buggy when primary band is shutdown
     cfg.down(cur_devname, all_devs);
     l1.close();

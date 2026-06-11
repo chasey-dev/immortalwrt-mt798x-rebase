@@ -1,12 +1,14 @@
 {
 	"MAX_MBSSID": 16,
+	"MAX_APCLI_NUM": 1,
 	"MAX_ACL_ENTRY": 129,
-	"VIF_CFGS": {
+	"AP_CFGS": {
 		"AuthMode": "OPEN",
 		"EncrypType": "NONE",
 		"PMFMFPC": "0",
 		"PMFMFPR": "0",
 		"PMFSHA256": "0",
+		"PweMethod": "0",
 		"RekeyInterval": "3600",
 		"DefaultKeyID": "1",
 		"IEEE8021X": "0",
@@ -30,7 +32,6 @@
 		"RTSThreshold": "2347",
 		"HT_AMSDU": "1",
 		"HT_AutoBA": "1",
-		"HT_BAWinSize": "256",
 		"HT_GI": "1",
 		"HT_LDPC": "1",
 		"HT_OpMode": "0",
@@ -52,55 +53,40 @@
 		"TxRate": "0",
 		"DtimPeriod": "1"
 	},
-	"VIF_CFGS_IDX": {
+	"AP_CFGS_IDX": {
 		"WPAPSK": "12345678",
 		"SSID": "",
 		"RADIUS_Key": ""
 	},
-	"VIF_ACL": {
+	"AP_ACL": {
 		"AccessPolicy": "0",
 		"AccessControlList": ""
 	},
-	"CHIP_CFGS": {
+	"APCLI_CFGS": {
+		"ApCliEnable": "0",
+		"ApCliSsid": "",
+		"ApCliBssid": "",
+		"ApCliAuthMode": "OPEN",
+		"ApCliEncrypType": "NONE",
+		"ApCliWPAPSK": "",
+		"ApCliPMFMFPC": "0",
+		"ApCliPMFMFPR": "0",
+		"ApCliPMFSHA256": "0",
+		"ApCliPweMethod": "0",
+		"ApCliSAEGroup": "19",
+		"ApCliWirelessMode": "",
+		"ApCliMuOfdmaDlEnable": "1",
+		"ApCliMuOfdmaUlEnable": "0",
+		"ApCliMuMimoDlEnable": "0",
+		"ApCliMuMimoUlEnable": "0"
+	},
+	"DEVICE_CFGS": {
 		"beacon_int": [ "BeaconPeriod", "100" ],
-        "whnat": [ "WHNAT", "1" ]
-	},
-	"REINSTALL_CFGS": [
-		"BssidNum",
-		"WHNAT",
-		"E2pAccessMode",
-		"HT_RxStream",
-		"HT_TxStream",
-		"WdsEnable"
-	],
-	"QUICK_DEVICE_CFGS": {
-		"Channel": { "option": "channel" },
-		"PERCENTAGEenable": { "option": "txpower", "command": "PercentageCtrl" },
-		"TxPower": { "option": "txpower", "command": "PowerDropCtrl" }
-	},
-	"QUICK_AP_CFGS": {
-		"SSID": { "option": "ssid", "refresh_ssid": true },
-		"WPAPSK": { "option": "key", "refresh_ssid": true },
-		"HideSSID": { "option": "hidden", "refresh_ssid": true },
-		"NoForwarding": { "option": "isolate" },
-		"FragThreshold": { "option": "frag" },
-		"RTSThreshold": { "option": "rts" },
-		"HT_AMSDU": { "option": "amsdu", "command": "HtAmsdu", "refresh_ssid": true },
-		"HT_AutoBA": { "option": "autoba", "command": "HtAutoBa", "refresh_ssid": true },
-		"WmmCapable": { "option": "wmm", "refresh_ssid": true },
-		"RRMEnable": { "option": "ieee80211k", "command": "RrmEnable" },
-		"RekeyInterval": { "option": "wpa_group_rekey" },
-		"APSDCapable": { "option": "uapsd", "command": "UAPSDCapable" },
-		"MuOfdmaDlEnable": { "option": "ofdma_dl", "command": "muru_dl_enable", "refresh_ssid": true },
-		"MuOfdmaUlEnable": { "option": "ofdma_ul", "command": "muru_ul_enable", "refresh_ssid": true },
-		"MuMimoDlEnable": { "option": "mumimo_dl", "command": "mu_dl_enable", "refresh_ssid": true },
-		"MuMimoUlEnable": { "option": "mumimo_ul", "command": "mu_ul_enable", "refresh_ssid": true },
-		"AccessPolicy": { "option": "macfilter" },
-		"AccessControlList": { "option": "maclist" }
+		"sta_mlo": [ "ApcliMloDisable", "1" ]
 	},
 	"IWPRIV_AP_CFGS": {
 		"kicklow": [ "KickStaRssiLow", "0" ],
-        "assocthres": [ "AssocReqRssiThres", "0" ]
+		"assocthres": [ "AssocReqRssiThres", "0" ]
 	},
 	"ENC_2_DAT": {
         "none": [ "OPEN", "NONE" ],

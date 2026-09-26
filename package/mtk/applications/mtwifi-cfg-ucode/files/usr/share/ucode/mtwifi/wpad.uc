@@ -173,6 +173,22 @@ function prepare_wpad_data(data, iface_items, phy) {
             ...iface_config
         };
 
+        if (iface_config.mlo && iface_config.mode == "ap") {
+            /*
+             * MTK MLO AP DAT advertises GCMP-256 and SAE-EXT-KEY for SAE.
+             * Set the corresponding wifi-scripts options for wpad.
+             */
+            if (iface_config.encryption == "sae") {
+                iface_config.gcmp256 = true;
+                iface_config.sae_ext_key = true;
+            }
+
+            iface_config.hostapd_bss_options = [
+                ...(iface_config.hostapd_bss_options || []),
+                "mtk_private_mld=1"
+            ];
+        }
+
         if (item.existing_netdev) {
             iface_config.hostapd_bss_options = [
                 ...(iface_config.hostapd_bss_options || []),
@@ -180,6 +196,8 @@ function prepare_wpad_data(data, iface_items, phy) {
             ];
         }
 
+        delete iface_config.mlo;
+        delete iface_config.mld_addr;
         normalize_iface_config(iface_config, iface.mtwifi_ifname);
     }
 

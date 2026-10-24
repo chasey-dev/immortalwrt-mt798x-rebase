@@ -250,16 +250,10 @@ function wait_for_ap(ifname) {
  *
  * @param {Object} data - netifd wireless device payload with mtwifi_ifname values.
  * @param {Object} cur_dev - L1 device descriptor for current radio.
+ * @param {string} phy - cfg80211 phy resolved during setup.
  * @returns {boolean} true when all enabled AP/STA interfaces were registered.
  */
-export function setup(data, cur_dev) {
-    let phy = driver.phy_from_ifname(cur_dev.main_ifname);
-
-    if (!phy) {
-        netifd.setup_failed("PHY_NOT_FOUND");
-        return false;
-    }
-
+export function setup(data, cur_dev, phy) {
     let ap_items = [];
     let sta_items = [];
 

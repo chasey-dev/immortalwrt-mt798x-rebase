@@ -20,6 +20,7 @@
 
 'use strict';
 
+import * as uci from 'uci';
 import * as l1parser from 'l1parser';
 import * as datconf from 'datconf';
 
@@ -133,14 +134,30 @@ function resolve_band_profile_path(dev, all_devs) {
     return dev.profile_path;
 }
 
+// iwinfo resolves radio section names through UCI, independently of netifd.
+function update_radio_phy(dev) {
+    let phy = driver.phy_from_ifname(dev.main_ifname);
+    if (!phy)
+        return null;
+
+    let cursor = uci.cursor();
+    if (cursor.get("wireless", cur_devname, "phy") != phy) {
+        if (!cursor.set("wireless", cur_devname, "phy", phy) ||
+            !cursor.commit("wireless"))
+            log.warn(`[Setup] Unable to save PHY for ${cur_devname}: ${uci.error()}`);
+    }
+
+    return phy;
+}
+
 function handle_setup(data) {
     let l1 = l1parser.open();
+    let all_devs = l1.getall();
+    let cur_dev = all_devs[cur_devname];
+    let phy = cur_dev ? update_radio_phy(cur_dev) : null;
 
     if (data.config.disabled) {
         // Disabled radios still complete setup after removing stale runtime state.
-        let all_devs = l1.getall();
-        let cur_dev = all_devs[cur_devname];
-
         if (cur_dev) {
             wpad.teardown(cur_dev);
             cfg.down(cur_devname, all_devs);
@@ -152,12 +169,14 @@ function handle_setup(data) {
     }
 
 
-    // get all devices from L1 Profile
-    let all_devs = l1.getall();
-    let cur_dev = all_devs[cur_devname];
-
     if (!cur_dev) {
         netifd.setup_failed("DEVICE_NOT_FOUND");
+        l1.close();
+        return;
+    }
+
+    if (!phy) {
+        netifd.setup_failed("PHY_NOT_FOUND");
         l1.close();
         return;
     }
@@ -259,7 +278,7 @@ function handle_setup(data) {
         return;
     }
 
-    if (!wpad.setup(data, cur_dev)) {
+    if (!wpad.setup(data, cur_dev, phy)) {
         wpad.teardown(cur_dev);
         driver.ifdown(cur_dev.main_ifname);
         l1.close();

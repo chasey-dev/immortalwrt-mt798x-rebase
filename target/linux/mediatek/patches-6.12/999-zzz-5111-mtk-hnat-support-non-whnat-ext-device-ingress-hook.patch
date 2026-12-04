@@ -1,6 +1,6 @@
 --- a/drivers/net/ethernet/mediatek/mtk_hnat/hnat_nf_hook.c
 +++ b/drivers/net/ethernet/mediatek/mtk_hnat/hnat_nf_hook.c
-@@ -35,11 +35,11 @@
+@@ -38,11 +38,11 @@
  #include "../mtk_eth_reset.h"
  
  #define do_ge2ext_fast(dev, skb)                                               \
@@ -14,7 +14,7 @@
  	 (skb_hnat_sport(skb) == NR_PDMA_PORT ||                           \
  	  skb_hnat_sport(skb) == NR_QDMA_PORT) &&                       \
  	  ((get_dev_from_index(skb->vlan_tci & VLAN_VID_MASK)) ||   \
-@@ -961,7 +961,7 @@ static inline void hnat_set_iif(const st
+@@ -964,7 +964,7 @@ static inline void hnat_set_iif(const st
  		skb_hnat_iface(skb) = FOE_MAGIC_GE_LAN;
  	} else if (IS_LAN2(state->in)) {
  		skb_hnat_iface(skb) = FOE_MAGIC_GE_LAN2;
@@ -23,7 +23,7 @@
  		skb_hnat_iface(skb) = FOE_MAGIC_GE_PPD;
  	} else if (IS_EXT(state->in)) {
  		skb_hnat_iface(skb) = FOE_MAGIC_EXT;
-@@ -1261,6 +1261,25 @@ mtk_hnat_ipv6_nf_pre_routing(void *priv,
+@@ -1397,6 +1397,25 @@ mtk_hnat_ipv6_nf_pre_routing(void *priv,
  	if (!skb)
  		goto drop;
  
@@ -49,7 +49,7 @@
  	if (!is_magic_tag_valid(skb))
  		return NF_ACCEPT;
  
-@@ -1374,6 +1393,25 @@ mtk_hnat_ipv4_nf_pre_routing(void *priv,
+@@ -1510,6 +1529,25 @@ mtk_hnat_ipv4_nf_pre_routing(void *priv,
  	if (!skb)
  		goto drop;
  
@@ -75,7 +75,7 @@
  	if (!is_magic_tag_valid(skb))
  		return NF_ACCEPT;
  
-@@ -1539,6 +1577,25 @@ mtk_hnat_br_nf_local_in(void *priv, stru
+@@ -1676,6 +1714,25 @@ mtk_hnat_br_nf_local_in(void *priv, stru
  	if (!skb)
  		goto drop;
  
@@ -101,7 +101,7 @@
  	if (!is_magic_tag_valid(skb))
  		return NF_ACCEPT;
  
-@@ -2899,7 +2956,7 @@ hnat_entry_bind:
+@@ -2987,7 +3044,7 @@ hnat_entry_bind:
  			entry.ipv4_hnapt.act_dp |= dev->ifindex & UDF_PINGPONG_IFIDX;
  		}
  	} else if (IS_EXT(dev) && (FROM_GE_PPD(skb) || FROM_GE_LAN_GRP(skb) ||

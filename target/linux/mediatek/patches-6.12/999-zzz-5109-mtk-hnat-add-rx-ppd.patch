@@ -1,6 +1,6 @@
 --- a/drivers/net/ethernet/mediatek/mtk_hnat/hnat_nf_hook.c
 +++ b/drivers/net/ethernet/mediatek/mtk_hnat/hnat_nf_hook.c
-@@ -460,12 +460,19 @@ int nf_hnat_netdevice_event(struct notif
+@@ -463,12 +463,19 @@ int nf_hnat_netdevice_event(struct notif
  			dev_put(dev);
  		}
  
@@ -38,15 +38,15 @@
  #define IS_L2_BRIDGE(x) (((x)->bfib1.pkt_type == L2_BRIDGE) ? 1 : 0)
  #define IS_IPV4_HNAPT(x) (((x)->bfib1.pkt_type == IPV4_HNAPT) ? 1 : 0)
  #define IS_IPV4_HNAT(x) (((x)->bfib1.pkt_type == IPV4_HNAT) ? 1 : 0)
-@@ -1480,6 +1482,8 @@ enum FoeIpAct {
+@@ -1487,6 +1489,8 @@ enum FoeIpAct {
  extern const struct of_device_id of_hnat_match[];
  extern struct mtk_hnat *hnat_priv;
  
 +extern struct net_device *g_rx_ppdev;
 +
- int hnat_dsa_fill_stag(const struct net_device *netdev,
- 		       struct foe_entry *entry,
- 		       u16 eth_proto, int mape);
+ static inline int hnat_entry_vlan_fields(struct foe_entry *entry, u16 **vlan1,
+ 					 u16 **vlan2, u16 **sp_tag)
+ {
 --- a/drivers/net/ethernet/mediatek/mtk_hnat/hnat.c
 +++ b/drivers/net/ethernet/mediatek/mtk_hnat/hnat.c
 @@ -1602,6 +1602,9 @@ static void hnat_release_netdev(void)

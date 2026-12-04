@@ -14,28 +14,20 @@ Merge Official Source
 Signed-off-by: Tianling Shen <cnsztl@immortalwrt.org>
 ```
 
-### MTK OpenWrt Feeds: [3f66af2](https://github.com/mediatek/mtk-openwrt-feeds/commit/3f66af253becc66364f90669e58d59db19de6d95)
+### MTK OpenWrt Feeds: [fed7034](https://github.com/mediatek/mtk-openwrt-feeds/commit/fed7034f0330ac62f9777396f0dd14e4bbca7ce8)
 
 ```
-[kernel-6.12][common][ppe][Fix patch conflict issue]
+[kernel-6.12][common][mmc][Add emmc support for mt7986]
 
 [Description]
-Fix patch conflict issue.
-
-[Root Cause]
-Openwrt 25.12 linux version upgrade.
-
-[Solution]
-N/A
-
-[How to Verify]
-N/A
+Add emmc support for mt7986 on OpenWrt25.12 kernel-6.12.
+1) Add mt7986 emmc dtso
+2) Add dtso compile option in filogic.mk
 
 [Info to Customer]
 N/A
 
-
-Change-Id: Ie6b704c027b61032e496c0c7dc51fe268900e7d3
+Change-Id: I91cb3d72b4c7f19e3e94f0daea5f5a9bce3f6796
 ```
 
 ### l1parser: [081bb31](https://github.com/chasey-dev/l1parser/commit/081bb31211efc74594d25bfd1bb5811f3408a205)

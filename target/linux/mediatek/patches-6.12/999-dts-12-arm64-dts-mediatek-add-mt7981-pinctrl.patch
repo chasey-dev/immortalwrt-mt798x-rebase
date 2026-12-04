@@ -12,7 +12,7 @@ v1: Add and unify basic pinctrl nodes scattered across different dts into unifie
 
 --- /dev/null
 +++ b/arch/arm64/boot/dts/mediatek/mt7981-pinctrl.dtsi
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,110 @@
 +// SPDX-License-Identifier: (GPL-2.0 OR MIT)
 +/*
 + * Copyright (C) 2026 MediaTek Inc.
@@ -88,6 +88,38 @@ v1: Add and unify basic pinctrl nodes scattered across different dts into unifie
 +		mux {
 +			function = "i2c";
 +			groups = "i2c0_1";
++		};
++	};
++
++	mmc0_pins_default: mmc0-pins-default {
++		mux {
++			function = "flash";
++			group = "emmc_45";
++		};
++		conf-cmd-dat {
++			pins = "SPI0_CLK", "SPI0_MOSI", "SPI0_MISO",
++			       "SPI0_CS", "SPI0_HOLD", "SPI0_WP",
++			       "SPI1_CLK", "SPI1_MOSI", "SPI1_MISO";
++			input-enable;
++			drive-strength = <MTK_DRIVE_4mA>;
++			mediatek,pull-up-adv = <1>;	/* pull-up 10K */
++		};
++		conf-clk {
++			pins = "SPI1_CS";
++			drive-strength = <MTK_DRIVE_6mA>;
++			mediatek,pull-down-adv = <2>;	/* pull-down 50K */
++		};
++		conf-rst {
++			pins = "PWM0";
++			drive-strength = <MTK_DRIVE_4mA>;
++			mediatek,pull-up-adv = <1>;	/* pull-up 10K */
++		};
++	};
++
++	mmc0_pins_uhs: mmc0-pins-uhs {
++		mux {
++			function = "flash";
++			groups = "emmc_45";
 +		};
 +	};
 +};

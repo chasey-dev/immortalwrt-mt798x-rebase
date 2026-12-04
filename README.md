@@ -6,7 +6,7 @@ This repository is worked on ImmortalWrt with MTK OpenWrt Feeds patches imported
 
 ## Commit Cutoff Revisions
 
-### ImmortalWrt: [761b7ff](https://github.com/immortalwrt/immortalwrt/commit/761b7ff22cbf7c13f28fc631bd70a84d295fd627)
+### ImmortalWrt: [7e9c221](https://github.com/immortalwrt/immortalwrt/commit/7e9c221aed5a738a24d2665dc80184a84c9ec595)
 
 ```
 Merge Official Source

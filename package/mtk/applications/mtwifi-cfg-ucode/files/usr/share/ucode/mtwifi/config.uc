@@ -177,10 +177,12 @@ export function setup(uci_cfg, all_devs) {
 	}
 
 	// commit converted DAT config
-	ctx.merge(dat_new);
-	ctx.commit();
+	let saved = ctx.merge(dat_new) && ctx.commit();
 	ctx.close();
 	system("sync");
+	// If the write failed, bring the interfaces back using the existing DAT.
+	if (!saved)
+		diff_res.need_reload = false;
 
 	// reload driver if needed
 	if (diff_res.need_reload) {
@@ -222,11 +224,8 @@ export function setup(uci_cfg, all_devs) {
 		}
 	}
 	
-	// for non DBDC cards, all set and return!
-	if (!is_dbdc) return;
-
 	// for DBDC cards, restore sibling devs
-	if (diff_res.need_reload) {
+	if (is_dbdc && diff_res.need_reload) {
 		// in driver reload situation, 
 		// let another process to handle sib devs setup
 		for (let idx, devname in down_devnames) {
@@ -251,6 +250,8 @@ export function setup(uci_cfg, all_devs) {
 			}
 		}
 	}
+	if (!saved)
+		die(`Could not save wireless profile ${cur_dev.profile_path}`);
 };
 
 export function down(cur_devname, all_devs) {

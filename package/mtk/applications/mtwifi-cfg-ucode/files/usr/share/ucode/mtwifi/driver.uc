@@ -151,7 +151,7 @@ export function reload() {
 // iwpriv exec wrapper
 export function exec_iwpriv(ifname, key, val) {
 	let cmd = `iwpriv ${ifname} set ${key}=${val}`;
-	log.debug(`[iwpriv] ${cmd}`);
+	log.debug(`[iwpriv] ${ifname} set ${key}`);
 	system(cmd);
 };
 

@@ -31,7 +31,6 @@ import { log, with_lock } from 'mtwifi.utils';
 
 const LOCK_FILE = "/var/lock/mtwifi.lock";
 
-log.debug(`[Setup] received cmd ${ARGV}`);
 
 let driver_name = ARGV[0];
 let command = ARGV[1];
@@ -278,7 +277,7 @@ switch (command) {
                 handle_setup(data);
             }, LOCK_FILE, `${command} ${cur_devname}`);
 		} else {
-            log.error(`[Setup] UCI cfg data not valid!!! raw: ${config_json_str}, json parse: ${data}`);
+            log.error("[Setup] Invalid device name or configuration JSON");
 			exit(1);
 		}
 		break;

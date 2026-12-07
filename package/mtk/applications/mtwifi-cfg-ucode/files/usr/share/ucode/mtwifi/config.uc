@@ -214,7 +214,7 @@ export function setup(uci_cfg, all_devs) {
 	for (let idx, iface in uci_cfg.interfaces) {
 		let vif = iface.mtwifi_ifname;
 		let vif_cfg = iface.config;
-		log.debug(`[UCI] idx:${idx}, vif: ${vif}, disabled: ${vif_cfg.disabled ? true : false}, iface: ${iface}, iface cfg:${vif_cfg}`);
+		log.debug(`[UCI] idx:${idx}, vif: ${vif}, disabled: ${vif_cfg.disabled ? true : false}`);
 
 		if (vif && !vif_cfg.disabled) {
 			driver.ifup(vif);

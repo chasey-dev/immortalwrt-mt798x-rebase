@@ -12,6 +12,10 @@ LUCI_PKGARCH:=all
 
 PKG_VERSION:=1
 
-include $(TOPDIR)/feeds/luci/luci.mk
+define Package/luci-app-mtwifi-cfg/postinst
+#!/bin/sh
+[ -f /etc/uci-defaults/luci-app-mtwifi-cfg.default ] && sh /etc/uci-defaults/luci-app-mtwifi-cfg.default
+exit 0
+endef
 
-# call BuildPackage - OpenWrt buildroot signature
+include $(TOPDIR)/feeds/luci/luci.mk

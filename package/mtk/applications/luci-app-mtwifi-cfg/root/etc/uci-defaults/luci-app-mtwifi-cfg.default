@@ -15,3 +15,16 @@ if [ -f $luci_network_js ]; then
 		sed -i 's#/^wlan\\d+/,#/^wlan\\d+/,/^ra[xiyez]?\\d+/,/^apcli[xiyez]?\\d+/,#' $luci_network_js
 	fi
 fi
+
+# The stock LuCI wireless page cannot enumerate mtwifi channels. After
+# replacing it with the mtwifi page, append a hash of the page to LuCI's
+# ?v= so a browser that cached the stock page fetches the new one.
+if [ -f /www/luci-static/resources/view/network/wireless.js ]; then
+	WIRELESS_HASH=$(md5sum /www/luci-static/resources/view/network/wireless.js | cut -c1-8)
+	for f in /usr/share/ucode/luci/template/header.ut \
+	         /usr/share/ucode/luci/template/themes/argon/head.ut; do
+		[ -f "$f" ] || continue
+		sed -i -E "s#(luci\.js\?v=[^\"<]*?)(-mtwifi-[0-9a-f]+)?\"#\1-mtwifi-${WIRELESS_HASH}\"#" "$f"
+	done
+	/etc/init.d/uhttpd restart
+fi

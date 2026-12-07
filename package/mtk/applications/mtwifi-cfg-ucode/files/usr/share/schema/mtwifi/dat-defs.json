@@ -94,7 +94,9 @@
 		"MuOfdmaDlEnable": { "option": "ofdma_dl", "command": "muru_dl_enable", "refresh_ssid": true },
 		"MuOfdmaUlEnable": { "option": "ofdma_ul", "command": "muru_ul_enable", "refresh_ssid": true },
 		"MuMimoDlEnable": { "option": "mumimo_dl", "command": "mu_dl_enable", "refresh_ssid": true },
-		"MuMimoUlEnable": { "option": "mumimo_ul", "command": "mu_ul_enable", "refresh_ssid": true }
+		"MuMimoUlEnable": { "option": "mumimo_ul", "command": "mu_ul_enable", "refresh_ssid": true },
+		"AccessPolicy": { "option": "macfilter" },
+		"AccessControlList": { "option": "maclist" }
 	},
 	"IWPRIV_AP_CFGS": {
 		"kicklow": [ "KickStaRssiLow", "0" ],

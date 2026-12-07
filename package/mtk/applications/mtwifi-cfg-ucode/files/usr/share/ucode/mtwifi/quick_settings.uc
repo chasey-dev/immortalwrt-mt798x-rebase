@@ -85,6 +85,66 @@ function validate_uapsd(dev, old, devices) {
 	return true;
 }
 
+// Queue the ACL changes for one BSS.
+// Each ioctl rechecks associated stations. Apply new restrictions before
+// lifting old ones, and populate the list before enabling its policy.
+function add_acl_commands(commands, vif, old, dat, slot, handled) {
+	let list_key = 'AccessControlList' + slot;
+	let policy_key = 'AccessPolicy' + slot;
+	let policy = dat[policy_key];
+	let list_changed = old[list_key] !== dat[list_key];
+	let policy_changed = old[policy_key] !== policy;
+
+	if (!list_changed && !policy_changed)
+		return true;
+	if (!vif)
+		return false;
+
+	if (policy_changed && policy == '0')
+		push(commands, [vif, 'AccessPolicy', policy]);
+
+	if (list_changed) {
+		// Replacing entries while switching between allow and deny needs full setup.
+		if (policy_changed && +old[policy_key] && policy != '0')
+			return false;
+
+		let before = old[list_key] ? split(lc(old[list_key]), ';') : [];
+		let after = dat[list_key] ? split(lc(dat[list_key]), ';') : [];
+		let added = filter(after, mac => index(before, mac) < 0);
+		let removed = filter(before, mac => index(after, mac) < 0);
+		let deny = policy == '2';
+
+		// mt_wifi's oid.h sets MAX_NUMBER_OF_ACL to 129 with MT7986, MT7916
+		// or MT7981 defined, and 64 otherwise. Use the common limit because
+		// ACLAddEntry can stop mid-batch when the table fills.
+		const acl_limit = 64;
+		if (length(before) > acl_limit || length(after) > acl_limit ||
+		    (deny && length(before) + length(added) > acl_limit))
+			return false;
+
+		// Both setters skip malformed addresses. ACLDelEntry uses all-zero as a deletion marker.
+		for (let mac in [...before, ...after]) {
+			if (!match(mac, /^([[:xdigit:]]{2}:){5}[[:xdigit:]]{2}$/) || mac == '00:00:00:00:00:00')
+				return false;
+		}
+
+		if (deny && length(added))
+			push(commands, [vif, 'ACLAddEntry', join(';', added)]);
+		if (length(removed))
+			push(commands, [vif, 'ACLDelEntry', join(';', removed)]);
+		if (!deny && length(added))
+			push(commands, [vif, 'ACLAddEntry', join(';', added)]);
+		handled[list_key] = true;
+	}
+
+	if (policy_changed) {
+		if (policy != '0')
+			push(commands, [vif, 'AccessPolicy', policy]);
+		handled[policy_key] = true;
+	}
+	return true;
+}
+
 // Apply live changes to a running radio, or return false to request full setup.
 // Compare the DAT on disk with the profile generated from the netifd request.
 // All changed keys must be accounted for before issuing the first ioctl.
@@ -136,9 +196,14 @@ export function apply(data, devices, old, dat, changed, state) {
 		let vif = dev.ext_ifname + slot;
 		let refresh_ssid = false;
 
-		// ra1 uses SSID2 and the second token in HideSSID.
-		// A disabled ra0 still occupies the first slot.
+		// For example, ra1 uses AccessPolicy1, SSID2 and the second token
+		// in HideSSID. A disabled ra0 still occupies the first slot.
+		if (!add_acl_commands(commands, state.hooks[vif] ? vif : null, old, dat, slot, handled))
+			return false;
+
 		for (let field, rule in defs.QUICK_AP_CFGS) {
+			if (exists(defs.VIF_ACL, field))
+				continue;
 			let numbered = exists(defs.VIF_CFGS_IDX, field);
 			let key = numbered ? field + (slot + 1) : field;
 			if (index(changed, key) < 0)
@@ -167,11 +232,13 @@ export function apply(data, devices, old, dat, changed, state) {
 
 	if (length(handled) != length(changed))
 		return false;
-	// An explicit reconf with no changes runs the regular setup.
-	if (!length(commands))
+	// An explicit reconf with no changes runs the regular setup. Reordering
+	// an ACL changes the DAT even though the driver needs no ioctl.
+	if (!length(changed) && !length(commands))
 		return false;
 
-	// An external DAT edit invalidates the comparison with the running driver.
+	// An external DAT edit invalidates the comparison with the running driver,
+	// even when an ACL reorder needs only a DAT write.
 	if (previous.profile_hash !== sha256_file(dev.profile_path))
 		return false;
 

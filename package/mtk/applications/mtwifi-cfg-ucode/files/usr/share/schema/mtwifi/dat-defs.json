@@ -73,6 +73,29 @@
 		"HT_TxStream",
 		"WdsEnable"
 	],
+	"QUICK_DEVICE_CFGS": {
+		"Channel": { "option": "channel" },
+		"PERCENTAGEenable": { "option": "txpower", "command": "PercentageCtrl" },
+		"TxPower": { "option": "txpower", "command": "PowerDropCtrl" }
+	},
+	"QUICK_AP_CFGS": {
+		"SSID": { "option": "ssid", "refresh_ssid": true },
+		"WPAPSK": { "option": "key", "refresh_ssid": true },
+		"HideSSID": { "option": "hidden", "refresh_ssid": true },
+		"NoForwarding": { "option": "isolate" },
+		"FragThreshold": { "option": "frag" },
+		"RTSThreshold": { "option": "rts" },
+		"HT_AMSDU": { "option": "amsdu", "command": "HtAmsdu", "refresh_ssid": true },
+		"HT_AutoBA": { "option": "autoba", "command": "HtAutoBa", "refresh_ssid": true },
+		"WmmCapable": { "option": "wmm", "refresh_ssid": true },
+		"RRMEnable": { "option": "ieee80211k", "command": "RrmEnable" },
+		"RekeyInterval": { "option": "wpa_group_rekey" },
+		"APSDCapable": { "option": "uapsd", "command": "UAPSDCapable" },
+		"MuOfdmaDlEnable": { "option": "ofdma_dl", "command": "muru_dl_enable", "refresh_ssid": true },
+		"MuOfdmaUlEnable": { "option": "ofdma_ul", "command": "muru_ul_enable", "refresh_ssid": true },
+		"MuMimoDlEnable": { "option": "mumimo_dl", "command": "mu_dl_enable", "refresh_ssid": true },
+		"MuMimoUlEnable": { "option": "mumimo_ul", "command": "mu_ul_enable", "refresh_ssid": true }
+	},
 	"IWPRIV_AP_CFGS": {
 		"kicklow": [ "KickStaRssiLow", "0" ],
         "assocthres": [ "AssocReqRssiThres", "0" ]

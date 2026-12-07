@@ -89,6 +89,8 @@ function dump_options() {
 // ==========================================
 //              SETUP
 // ==========================================
+// Set up the radio and register its active interfaces with netifd.
+// Disabled APs keep their DAT slots even though netifd omits them from the request.
 function handle_setup(data) {
     // we dont need to setup when device is disabled
     if (data.config.disabled) {
@@ -245,8 +247,13 @@ function handle_setup(data) {
     }
 
     /*****          SETUP VIFS        *******/
-    // UCI => DAT, ifup, reload driver...
-    cfg.setup(data, all_devs);
+    // This request already contains the previous setup state. Clear netifd's
+    // copy so a retry uses full setup if the driver changes before cfg.setup()
+    // can save the DAT and return the new state.
+    if (data.data?.profile_hash)
+        netifd.set_data({});
+    let applied = cfg.setup(data, all_devs);
+    netifd.set_data(applied);
     // notify netifd to setup
 	netifd.set_up();
 

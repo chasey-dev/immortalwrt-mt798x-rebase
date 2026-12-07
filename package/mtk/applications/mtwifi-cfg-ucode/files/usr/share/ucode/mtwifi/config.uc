@@ -18,9 +18,11 @@
 'use strict';
 
 import * as datconf from 'datconf';
+import { sha256_file } from 'digest';
 import { defs } from 'mtwifi.defaults';
 import { log } from 'mtwifi.utils';
 import * as driver from 'mtwifi.driver';
+import * as quick_settings from 'mtwifi.quick_settings';
 import * as converter from 'mtwifi.converter';
 
 function get_sibling_devs(my_devname, all_devnames) {
@@ -81,10 +83,12 @@ function check_prerequisite() {
 	return !driver.is_kmod();
 }
 
+// Collect changed DAT keys and flag changes that require a module reload.
+// A reload skips live application, so the first reload key ends the scan.
 function dat_diff(dat_old, dat_new) {
 	// prepare hashtable for O(1) lookups
 	let res = {
-		"is_changed" : false,
+		"changed": [],
 		"need_reload": false
 	};
 
@@ -94,8 +98,9 @@ function dat_diff(dat_old, dat_new) {
 	for (let k, v in dat_new) {
 		// k: DAT config key
 		// v: new DAT config of current key
-		if (v != dat_old[k]) {
-			res.is_changed = true;
+		// datconf serializes null as an empty string.
+		if (dat_old[k] !== '' + (v ?? '')) {
+			push(res.changed, k);
 			// log.debug(`[dat_diff] Key changed: ${k} (${dat_old[k]} -> ${v})`);
 			if (reload_lookup[k]) {
 				res.need_reload = true;
@@ -108,6 +113,19 @@ function dat_diff(dat_old, dat_new) {
 	return res;
 }
 
+// Commit the generated DAT and return its file hash on success.
+// Read the hash before releasing the datconf lock so it identifies this write.
+function commit_profile(ctx, dat, path) {
+	let saved = ctx.merge(dat) && ctx.commit();
+	let hash = saved ? sha256_file(path) : null;
+	ctx.close();
+	system("sync");
+	return hash;
+}
+
+// Apply the requested wireless configuration and return its state to netifd.
+// netifd passes this state back on the next setup so quick settings can
+// compare the request with the configuration last applied to the driver.
 export function setup(uci_cfg, all_devs) {
 	// check prerequisites for driver setup
 	if (check_prerequisite()) return;
@@ -136,19 +154,32 @@ export function setup(uci_cfg, all_devs) {
 
 	/*****       SETTING VIFS     *******/
 
-	// prepare DAT diff result first
-	// netifd may skip UCI cfgs of disabled vif
-	// in hanwckf version, they hacked netifd with patches
-	// in our version, we read UCI cfg and compare with netifd parameter
 	let diff_res = dat_diff(dat_old, dat_new);
 	log.debug(`[Main] dat_diff: ${diff_res}`);
+
+	let state = quick_settings.get_state(uci_cfg, cur_dev);
+	if (!diff_res.need_reload && quick_settings.apply(uci_cfg, all_devs, dat_old, dat_new, diff_res.changed, state)) {
+		if (length(diff_res.changed)) {
+			state.profile_hash = commit_profile(ctx, dat_new, cur_dev.profile_path);
+			if (!state.profile_hash)
+				die(`Could not save wireless profile ${cur_dev.profile_path}`);
+		} else {
+			// The AP's assocthres and kicklow options are applied through iwpriv.
+			// When only these thresholds change, the DAT still matches the hash
+			// that netifd saved after the previous setup.
+			state.profile_hash = uci_cfg.data.profile_hash;
+			ctx.close();
+		}
+		log.info(`[Main] ${cur_devname}: Applied quick settings`);
+		return state;
+	}
 
 	// collect down devs list
 	let down_devnames = [ cur_devname ];
 	
 	let is_dbdc = (index(cur_dev.profile_path, "dbdc") >= 0);
 	// only add sibling devs when DAT has changed
-	if (is_dbdc && diff_res.is_changed) {
+	if (is_dbdc && length(diff_res.changed)) {
 		// find sibling devs for current dev
 		let all_devnames = keys(all_devs);
 		let sib_devnames = get_sibling_devs(cur_devname, all_devnames);
@@ -177,11 +208,9 @@ export function setup(uci_cfg, all_devs) {
 	}
 
 	// commit converted DAT config
-	let saved = ctx.merge(dat_new) && ctx.commit();
-	ctx.close();
-	system("sync");
+	state.profile_hash = commit_profile(ctx, dat_new, cur_dev.profile_path);
 	// If the write failed, bring the interfaces back using the existing DAT.
-	if (!saved)
+	if (!state.profile_hash)
 		diff_res.need_reload = false;
 
 	// reload driver if needed
@@ -250,8 +279,9 @@ export function setup(uci_cfg, all_devs) {
 			}
 		}
 	}
-	if (!saved)
+	if (!state.profile_hash)
 		die(`Could not save wireless profile ${cur_dev.profile_path}`);
+	return state;
 };
 
 export function down(cur_devname, all_devs) {

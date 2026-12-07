@@ -13,6 +13,7 @@ include $(INCLUDE_DIR)/package.mk
 
 UCODE_DEPENDS:= \
   +ucode \
+  +ucode-mod-digest \
   +ucode-mod-fs \
   +ucode-mod-log \
   +ucode-mod-ubus \

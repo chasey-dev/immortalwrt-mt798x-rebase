@@ -177,16 +177,22 @@ export function init_dbdc_card(ifname) {
 	log.notice(`[Driver] Init main vif of DBDC main card done!!!`);
 };
 
-// apply runtime Hooks
-// set iwpriv settings
+// Get the AP's RSSI thresholds keyed by iwpriv command.
+// netifd keeps these values per interface so the next setup can tell which
+// thresholds changed even though the DAT has no corresponding fields.
+export function get_ap_runtime_settings(config) {
+	let settings = {};
+	for (let option, def in defs.IWPRIV_AP_CFGS)
+		settings[def[0]] = '' + (config[option] || def[1]);
+	return settings;
+};
+
+// Apply AP RSSI thresholds or trigger the APCLI connection after interface setup.
 export function apply_runtime_hooks(iface_cfg, mtwifi_ifname) {
 	switch(iface_cfg.mode) {
 		case "ap":
-			for (let uci_k, v in defs.IWPRIV_AP_CFGS) {
-				// v[0]=cmd, v[1]=default
-				let val = iface_cfg[uci_k] || v[1];
-				exec_iwpriv(mtwifi_ifname, v[0], val);
-			}
+			for (let key, val in get_ap_runtime_settings(iface_cfg))
+				exec_iwpriv(mtwifi_ifname, key, val);
 			break;
 		case "sta":
 			trigger_apcli(mtwifi_ifname);

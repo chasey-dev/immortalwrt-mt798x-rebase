@@ -23,8 +23,13 @@ export function set_up() {
 	notify(CMD_UP);
 };
 
+// Store device-level setup data in netifd.
+// Propagate a failed notification before the handler reports the radio up.
 export function set_data(data) {
 	notify(CMD_SET_DATA, null, data);
+	let err = libubus.error();
+	if (err)
+		die(`Could not store netifd wireless device data: ${err}`);
 };
 
 export function add_process(exe, pid, required, keep) {

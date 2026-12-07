@@ -148,11 +148,12 @@ export function reload() {
 	sleep(1000);
 };
 
-// iwpriv exec wrapper
+// Set one driver field with iwpriv and report whether the command succeeded.
+// Pass key=value as one argument to preserve literal SSIDs and passphrases.
+// Omit the value from the log because WPAPSK carries the AP's key.
 export function exec_iwpriv(ifname, key, val) {
-	let cmd = `iwpriv ${ifname} set ${key}=${val}`;
 	log.debug(`[iwpriv] ${ifname} set ${key}`);
-	system(cmd);
+	return system(["iwpriv", ifname, "set", `${key}=${val}`]) === 0;
 };
 
 // trigger ApCli reconnect

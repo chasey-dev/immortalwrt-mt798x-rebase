@@ -1,0 +1,34 @@
+From: chasey-dev <ellenyoung0912@gmail.com>
+Subject: [PATCH] mt_wifi: fix stale transmit power reports
+
+mtf_txpower_all_rate_info() only updates the cached power when the
+firmware reports a higher value. After a power reduction,
+rtmp_get_macPower() therefore keeps returning the previous value.
+
+Store the CCK or OFDM reference rate power from each firmware report
+so the next query reflects the current setting.
+
+Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
+---
+--- a/mt_wifi/chip/mac_mt/mt_fmac.c
++++ b/mt_wifi/chip/mac_mt/mt_fmac.c
+@@ -2837,13 +2837,12 @@ VOID mtf_txpower_all_rate_info(struct _R
+ 
+ 	pAd->ApCfg.EpaFeGain = 0;
+ #endif
+-	if (pAllPow->u1BandIdx == BAND0) {
+-		if (pAd->max_power_2g < pFPow->ai1FramePowerConfig[TXPOWER_RATE_CCK_OFFSET][pAllPow->u1BandIdx].i1FramePowerDbm)
+-			pAd->max_power_2g = pFPow->ai1FramePowerConfig[TXPOWER_RATE_CCK_OFFSET][pAllPow->u1BandIdx].i1FramePowerDbm;
+-	} else {
+-		if (pAd->max_power_5g < pFPow->ai1FramePowerConfig[TXPOWER_RATE_OFDM_OFFSET][pAllPow->u1BandIdx].i1FramePowerDbm)
+-			pAd->max_power_5g = pFPow->ai1FramePowerConfig[TXPOWER_RATE_OFDM_OFFSET][pAllPow->u1BandIdx].i1FramePowerDbm;
+-	}
++	if (pAllPow->u1BandIdx == BAND0)
++		pAd->max_power_2g = pFPow->ai1FramePowerConfig[TXPOWER_RATE_CCK_OFFSET]
++			[pAllPow->u1BandIdx].i1FramePowerDbm;
++	else
++		pAd->max_power_5g = pFPow->ai1FramePowerConfig[TXPOWER_RATE_OFDM_OFFSET]
++			[pAllPow->u1BandIdx].i1FramePowerDbm;
+ 	if (g_fgCommand == 0)
+ 		return;
+ 	if (g_fgCommand == 2)

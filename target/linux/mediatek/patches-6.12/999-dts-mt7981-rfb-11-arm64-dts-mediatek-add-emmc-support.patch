@@ -1,0 +1,69 @@
+--- /dev/null
++++ b/arch/arm64/boot/dts/mediatek/mt7981-rfb-emmc.dtso
+@@ -0,0 +1,66 @@
++// SPDX-License-Identifier: (GPL-2.0 OR MIT)
++/*
++ * Copyright (C) 2026 MediaTek Inc.
++ */
++
++/dts-v1/;
++/plugin/;
++
++/ {
++	compatible = "mediatek,mt7981-rfb", "mediatek,mt7981";
++
++	fragment@0 {
++		target = <&mmc0>;
++		__overlay__ {
++			#address-cells = <1>;
++			#size-cells = <0>;
++			pinctrl-names = "default", "state_uhs";
++			pinctrl-0 = <&mmc0_pins_default>;
++			pinctrl-1 = <&mmc0_pins_uhs>;
++			max-frequency = <52000000>;
++			vmmc-supply = <&reg_3p3v>;
++			cap-mmc-highspeed;
++			bus-width = <8>;
++			mmc-ddr-3_3v;
++			non-removable;
++			no-sd;
++			no-sdio;
++			status = "okay";
++
++			card@0 {
++				compatible = "mmc-card";
++				reg = <0>;
++
++				partitions {
++					compatible = "gpt-partitions";
++
++					block-partition-env {
++						partname = "ubootenv";
++						nvmem-layout {
++							compatible = "u-boot,env-layout";
++						};
++					};
++
++					factory: block-partition-factory {
++						partname = "factory";
++
++						nvmem-layout {
++							compatible = "fixed-layout";
++						};
++					};
++
++					emmc_root: block-partition-production {
++						partname = "production";
++					};
++				};
++			};
++		};
++	};
++
++	fragment@1 {
++		target-path = "/chosen";
++		__overlay__ {
++			rootdisk-emmc = <&emmc_root>;
++		};
++	};
++};

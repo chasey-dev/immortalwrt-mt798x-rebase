@@ -1,0 +1,68 @@
+From: chasey-dev <ellenyoung0912@gmail.com>
+Subject: [PATCH] mt_wifi: Restore the primary MAC after a band profile override
+
+MacAddress in the band profile replaces CurrentAddress and sets
+bLocalAdminMAC. Both outlive the last interface close. Removing the
+override then leaves the next open using the previous address and
+bypasses the board or EEPROM address lookup.
+
+Save the primary address and its selection flag before applying a band
+override. Restore them when releasing the configuration so the next
+open can select an address from the current profile and board settings.
+
+Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
+---
+--- a/mt_wifi/common/rtmp_init.c
++++ b/mt_wifi/common/rtmp_init.c
+@@ -399,6 +399,17 @@ VOID UserCfgExit(RTMP_ADAPTER *pAd)
+ #ifdef RATE_PRIOR_SUPPORT
+ 	PBLACK_STA pBlackSta = NULL, tmp;
+ #endif /*RATE_PRIOR_SUPPORT*/
++
++	/*
++	 * The next profile may omit MacAddress. Leaving bLocalAdminMAC
++	 * set would make the driver reuse the previous profile's address.
++	 */
++	if (pAd->bProfileMacApplied) {
++		pAd->bLocalAdminMAC = pAd->bSavedLocalAdminMAC;
++		COPY_MAC_ADDR(pAd->CurrentAddress, pAd->SavedCurrentAddress);
++		pAd->bProfileMacApplied = FALSE;
++	}
++
+ #ifdef RT_CFG80211_SUPPORT
+ 	/* Reset the CFG80211 Internal Flag */
+ 	RTMP_DRIVER_80211_RESET(pAd);
+--- a/mt_wifi/include/rtmp.h
++++ b/mt_wifi/include/rtmp.h
+@@ -6997,6 +6997,10 @@ struct _RTMP_ADAPTER {
+ 
+ 	/* configuration: read from Registry & E2PROM */
+ 	BOOLEAN bLocalAdminMAC;	/* Use user changed MAC */
++	BOOLEAN bProfileMacApplied;	/* Profile overrides the primary MAC */
++	/* Primary MAC state before the first profile override */
++	BOOLEAN bSavedLocalAdminMAC;
++	UCHAR SavedCurrentAddress[MAC_ADDR_LEN];
+ 	UCHAR PermanentAddress[MAC_ADDR_LEN];	/* Factory default MAC address */
+ 	UCHAR CurrentAddress[MAC_ADDR_LEN];	/* User changed MAC address */
+ 	BOOLEAN bRandomMac;	/*use random mac address*/
+--- a/mt_wifi/profiles/cmm_profile.c
++++ b/mt_wifi/profiles/cmm_profile.c
+@@ -5314,7 +5314,18 @@ NDIS_STATUS	RTMPSetProfileParameters(
+ 							"snprintf error!\n");
+ 
+ 				if (RTMPGetKeyParameter(tok_str, tmpbuf, 25, pBuffer, TRUE)) {
++					/*
++					 * A profile reread must preserve the original
++					 * address and flag for UserCfgExit().
++					 */
++					if (!i && !pAd->bProfileMacApplied) {
++						pAd->bSavedLocalAdminMAC = pAd->bLocalAdminMAC;
++						COPY_MAC_ADDR(pAd->SavedCurrentAddress,
++							      pAd->CurrentAddress);
++					}
+ 					retval = RT_CfgSetMacAddress(pAd, tmpbuf, i, OPMODE_AP);
++					if (!i && retval)
++						pAd->bProfileMacApplied = TRUE;
+ 
+ 					if (retval)
+ 						MTWF_DBG(pAd,

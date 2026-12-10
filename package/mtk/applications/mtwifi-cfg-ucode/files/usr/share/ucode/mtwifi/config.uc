@@ -18,9 +18,56 @@
 'use strict';
 
 import * as datconf from 'datconf';
+import * as fs from 'fs';
 import { log } from 'mtwifi.utils';
 import * as driver from 'mtwifi.driver';
 import * as converter from 'mtwifi.converter';
+
+/**
+ * Generate a locally administered unicast MAC address.
+ *
+ * @returns {string|null} A MAC address, or null if /dev/urandom could not supply six bytes.
+ */
+function macaddr_random() {
+	let f = fs.open("/dev/urandom", "r");
+	if (!f)
+		return null;
+
+	let bytes = f.read(6);
+	f.close();
+	if (length(bytes) != 6)
+		return null;
+
+	let addr = map(split(bytes, ""), v => ord(v));
+	addr[0] = (addr[0] & ~1) | 2;
+
+	return join(":", map(addr, v => sprintf("%02x", v)));
+}
+
+/**
+ * Resolve each "random" MAC once per full setup. Update the AP and STA
+ * configs in place so DAT and wpad use the same address for each interface.
+ *
+ * @param {Object} interfaces - Active interfaces with assigned mtwifi_ifname values.
+ * @returns {boolean} false if an address could not be generated.
+ */
+export function prepare_macaddrs(interfaces) {
+	for (let idx, vif in interfaces) {
+		if (!vif.mtwifi_ifname || vif.config.macaddr != "random")
+			continue;
+
+		let macaddr = macaddr_random();
+		if (!macaddr) {
+			log.error(`[Setup] Unable to generate random MAC for ${vif.mtwifi_ifname}`);
+			return false;
+		}
+
+		log.info(`[Setup] Generated random MAC for ${vif.mtwifi_ifname}: ${macaddr}`);
+		vif.config.macaddr = macaddr;
+	}
+
+	return true;
+};
 
 /**
  * Decide whether to initialize the main VIF before wpad setup.

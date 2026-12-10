@@ -270,6 +270,12 @@ function handle_setup(data) {
         return;
     }
 
+    if (!cfg.prepare_macaddrs(data.interfaces)) {
+        netifd.setup_failed("MACADDR_GEN_FAILED");
+        l1.close();
+        return;
+    }
+
     wpad.teardown(cur_dev);
 
     if (!cfg.setup(data, all_devs)) {

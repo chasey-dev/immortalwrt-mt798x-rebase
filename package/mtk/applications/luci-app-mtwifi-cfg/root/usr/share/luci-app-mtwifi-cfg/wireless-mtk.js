@@ -1644,7 +1644,9 @@ return view.extend({
 					bssid.depends('mode', 'sta');
 
 					o = ss.taboption('advanced', form.Value, 'macaddr', _('MAC address'), _('Override default MAC address - the range of usable addresses might be limited by the driver'));
-					o.datatype = 'macaddr';
+					o.value('', _('driver default'));
+					o.value('random', _('randomly generated'));
+					o.datatype = "or('random',macaddr)";
 					o.rmempty = true;
 					o.depends('mode', 'ap');
 					o.depends('mode', 'sta');

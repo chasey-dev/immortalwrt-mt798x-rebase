@@ -23,11 +23,34 @@ import * as driver from 'mtwifi.driver';
 import * as converter from 'mtwifi.converter';
 
 /**
- * Apply one radio's UCI projection to its band DAT and runtime interfaces.
+ * Decide whether to initialize the main VIF before wpad setup.
+ * Call this before updating the DAT so the previous override is still visible.
  *
- * Hostapd/wpa_supplicant own AP/STA attach; this function only opens the
- * driver anchor needed for band DAT read and ApCli exposure. Physical-device
- * keys and whole-card module reload are outside this per-radio path.
+ * @param {Object} cur_dev - L1 device for the current band.
+ * @param {datconf.context} ctx - Open context for the current band DAT.
+ * @param {Object} values - New DAT values for this band.
+ * @returns {boolean|null} Whether to open the VIF after commit, or null on MAC read failure.
+ */
+function main_vif_needs_init(cur_dev, ctx, values) {
+	let cur_macaddr = driver.get_vif_macaddr(cur_dev.main_ifname);
+	if (cur_macaddr == null)
+		return null;
+
+	// The main VIF needs its first open even with the driver default.
+	if (!driver.is_macaddr_assigned(cur_macaddr))
+		return true;
+
+	// The netdev may still have the old MAC even if the DAT already matches.
+	if (values.MacAddress)
+		return cur_macaddr != lc(values.MacAddress);
+
+	// Removing an override requires another open to restore the driver default.
+	return !!ctx.get("MacAddress");
+}
+
+/**
+ * Apply one radio's UCI settings to its band DAT and prepare the main VIF
+ * before wpad attaches to the driver-created interfaces.
  *
  * @param {Object} uci_cfg - netifd wireless payload for current radio.
  * @param {Object} all_devs - L1 device map.
@@ -48,17 +71,20 @@ export function setup(uci_cfg, all_devs) {
 		return false;
 	}
 
+	let dat_update = converter.convert(uci_cfg);
 	let ctx = datconf.open(cur_dev.profile_path);
 	if (!ctx) {
 		log.error(`[Main] Unable to open profile path for ${cur_devname}`);
 		return false;
 	}
-	// UCI config ==> DAT apply plan
-	let dat_update = converter.convert(uci_cfg);
+
+	let need_init = main_vif_needs_init(cur_dev, ctx, dat_update.values);
+	if (need_init == null) {
+		ctx.close();
+		return false;
+	}
 
 	/*****       SETTING VIFS     *******/
-
-	let cur_vif_inited = driver.is_vif_inited(cur_dev.main_ifname);
 
 	let vifs = driver.scan_related_vifs(cur_dev);
 	log.debug(`[Main] UP vifs related to ${cur_devname}: ${vifs}`);
@@ -75,7 +101,9 @@ export function setup(uci_cfg, all_devs) {
 		return false;
 	}
 
-	if (!cur_vif_inited)
+	// Initialize the main VIF so the driver reads the committed DAT and
+	// creates the configured ApCli interfaces before wpad attaches.
+	if (need_init)
 		driver.init_main_vif(cur_dev.main_ifname);
 
 	return true;

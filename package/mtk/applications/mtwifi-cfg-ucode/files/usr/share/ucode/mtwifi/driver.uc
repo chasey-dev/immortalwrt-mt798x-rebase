@@ -95,10 +95,9 @@ export function ifdown(ifname) {
 };
 
 /**
- * Initialize the main VIF once so the driver consumes DAT and exposes ApCli.
- *
- * The caller decides whether initialization is needed; this helper only performs
- * the private-driver UP/DOWN sequence.
+ * Bring the main VIF up briefly so the driver reads the band DAT and
+ * prepares the configured ApCli interfaces. Bring it back down before
+ * wpad takes over. The assigned MAC stays on the netdev.
  *
  * @param {string} ifname - Main interface name.
  */
@@ -123,27 +122,30 @@ export function get_vif_status(ifname) {
 };
 
 /**
- * Check whether a VIF has been initialized with a non-zero MAC address.
- *
- * A missing interface returns true to stop later setup from treating an absent
- * VIF as a still-initializing one.
+ * Read the current MAC address of a VIF.
  *
  * @param {string} ifname - Interface name to inspect.
- * @returns {boolean} true when the VIF should be treated as initialized.
+ * @returns {string|null} MAC address, or null on read failure.
  */
-export function is_vif_inited(ifname){
-	let vif_path = `/sys/class/net/${ifname}/address`;
-	if (!fs.access(vif_path)) {
-		// stay true if not exist, to prevent later operations
-		log.error(`[Driver] is_vif_inited: ${ifname} not found!!!`);
-		return true;
+export function get_vif_macaddr(ifname) {
+	let macaddr = fs.readfile(`/sys/class/net/${ifname}/address`);
+	if (macaddr == null) {
+		log.error(`[Driver] Unable to read MAC address for ${ifname}: ${fs.error()}`);
+		return null;
 	}
 
-	let mac = trim(fs.readfile(vif_path));
-	let is_inited = mac && mac != "00:00:00:00:00:00";
+	return trim(macaddr);
+};
 
-	log.debug(`[Driver] is_vif_inited: ${ifname}, mac: ${mac}, is_inited: ${is_inited}`);
-	return is_inited;
+/**
+ * Check whether the VIF has a nonzero MAC address.
+ * The driver registers the main VIF with an all-zero address until first open.
+ *
+ * @param {string} macaddr - Current netdev address.
+ * @returns {boolean} false if the address is empty or all zeros.
+ */
+export function is_macaddr_assigned(macaddr) {
+	return !!macaddr && macaddr != "00:00:00:00:00:00";
 };
 
 /**

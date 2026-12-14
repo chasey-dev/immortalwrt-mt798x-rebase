@@ -1,0 +1,62 @@
+From: chasey-dev <ellenyoung0912@gmail.com>
+Subject: [PATCH] mtk: mt_wifi: allow index zero in the SAE comeback token table
+
+comeback_token_hash() rejects a digest whose first byte is zero.
+This prevents the driver from issuing a comeback token for that
+peer. A zero entry marks an empty slot, but index zero is valid.
+
+Reduce the first digest byte modulo the number of table entries.
+This calculation is based on a patch from hanwckf.
+
+Use ARRAY_SIZE() for the entry count and return the index directly
+to sae_build_token_req() and sae_check_token().
+
+Link: https://github.com/hanwckf/immortalwrt-mt798x/commit/07a9d298f2bba66b1e274bf4b8b1949d920ad8d1
+Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
+---
+--- a/mt_wifi/embedded/security/sae.c
++++ b/mt_wifi/embedded/security/sae.c
+@@ -1578,17 +1578,13 @@ UCHAR sae_get_pmk_cache(
+ 	return TRUE;
+ }
+ 
+-static int comeback_token_hash(SAE_CFG *SaeCfg, SAE_INSTANCE *pSaeIns,
+-	UINT32 *idx)
++static UINT32 comeback_token_hash(SAE_CFG *SaeCfg, SAE_INSTANCE *pSaeIns)
+ {
+ 	UINT8 hash[SHA256_DIGEST_SIZE] = {0};
+ 
+ 	RT_HMAC_SHA256(SaeCfg->token_key, SAE_TOKEN_KEY_LEN, pSaeIns->peer_mac,
+ 		MAC_ADDR_LEN, hash, SHA256_DIGEST_SIZE);
+-	if (hash[0] <= 0 || hash[0] >= sizeof(SaeCfg->comeback_pending_idx))
+-		return -1;
+-	*idx = hash[0];
+-	return 0;
++	return hash[0] % ARRAY_SIZE(SaeCfg->comeback_pending_idx);
+ }
+ 
+ 
+@@ -1639,9 +1635,7 @@ UCHAR sae_build_token_req(
+ 		len += 3;
+ 	}
+ 	sae_renew_token_key(sae_cfg);
+-	if (comeback_token_hash(sae_cfg, pSaeIns, &p_idx) < 0)
+-		return FALSE;
+-
++	p_idx = comeback_token_hash(sae_cfg, pSaeIns);
+ 	token_idx = sae_cfg->comeback_pending_idx[p_idx];
+ 	if (!token_idx) {
+ 		sae_cfg->comeback_idx++;
+@@ -1666,10 +1660,10 @@ UCHAR sae_check_token(
+ 	UINT32 token_idx;
+ 	UINT32 idx;
+ 
+-	if (peer_token_len != SHA256_DIGEST_SIZE ||
+-		comeback_token_hash(sae_cfg, pSaeIns, &idx) < 0)
++	if (peer_token_len != SHA256_DIGEST_SIZE)
+ 		return FALSE;
+ 
++	idx = comeback_token_hash(sae_cfg, pSaeIns);
+ 	token_idx = sae_cfg->comeback_pending_idx[idx];
+ 	if (token_idx == 0) {
+ 		MTWF_DBG(NULL, DBG_CAT_SEC, CATSEC_SAE, DBG_LVL_ERROR,

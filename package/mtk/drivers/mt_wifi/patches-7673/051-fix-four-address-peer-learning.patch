@@ -63,7 +63,7 @@ Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
  #ifdef MWDS
  			pEntry->MWDSInfo.Addr4PktNum++;
  #endif
-@@ -3721,67 +3739,25 @@ INT ap_rx_pkt_allowed(RTMP_ADAPTER *pAd,
+@@ -3721,56 +3739,14 @@ INT ap_rx_pkt_allowed(RTMP_ADAPTER *pAd,
  				((PUCHAR)pRxBlk->pData)[16],((PUCHAR)pRxBlk->pData)[17]));
  			}*/
  
@@ -124,17 +124,11 @@ Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
  #if defined(CONFIG_BS_SUPPORT) || defined(CONFIG_MAP_SUPPORT)
  				if (!IS_MAP_ENABLE(pAd)
  #if defined(CONFIG_MAP_SUPPORT)
- 				|| ((pEntry->DevPeerRole & BIT(MAP_ROLE_BACKHAUL_STA)) == 0)
--#endif
-+#endif /* CONFIG_MAP_SUPPORT */
- 				)
--#endif
-+#endif /* CONFIG_BS_SUPPORT || CONFIG_MAP_SUPPORT */
+@@ -3781,7 +3757,7 @@ INT ap_rx_pkt_allowed(RTMP_ADAPTER *pAd,
  #ifdef MWDS
  				if (!pEntry->bSupportMWDS)
--#endif
+ #endif
 -				pEntry = NULL;
-+#endif /* MWDS */
 +					return FALSE;
  			}
  		}

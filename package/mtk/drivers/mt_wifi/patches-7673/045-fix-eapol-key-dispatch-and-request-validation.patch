@@ -224,32 +224,27 @@ Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
  		MTWF_DBG(pAd, DBG_CAT_SEC, DBG_SUBCAT_ALL, DBG_LVL_ERROR, "The length of EAPoL packet is invalid from "MACSTR"\n", MAC2STR(pHeader->Addr2));
  		return;
  	}
-@@ -7508,19 +7554,17 @@ static VOID WpaEAPOLKeyAction(
- 	}
- #endif /* MAC_REPEATER_SUPPORT */
+@@ -7510,9 +7556,8 @@ static VOID WpaEAPOLKeyAction(
  
--	if (pEntry == NULL)
--	{
+ 	if (pEntry == NULL)
+ 	{
 -		UINT32 wdev_type = Elem->wdev->wdev_type;
-+	if (pEntry == NULL) {
  #ifdef CONFIG_AP_SUPPORT
 -		if (wdev_type == WDEV_TYPE_AP)
 +		if (ap_role)
  			pEntry = MacTableLookup(pAd, pHeader->Addr2);
--#endif
-+#endif /* CONFIG_AP_SUPPORT */
+ #endif
  #ifdef CONFIG_STA_SUPPORT
- 		if ((wdev_type == WDEV_TYPE_STA) || (wdev_type == WDEV_TYPE_ADHOC))
+@@ -7520,7 +7565,7 @@ static VOID WpaEAPOLKeyAction(
  			pEntry = MacTableLookup2(pAd, pHeader->Addr2, Elem->wdev);
--#endif
-+#endif /* CONFIG_STA_SUPPORT */
+ #endif
  
 -		if (!pEntry) {
 +		if (!pEntry || pEntry->wdev != Elem->wdev) {
  			MTWF_DBG(pAd, DBG_CAT_SEC, DBG_SUBCAT_ALL, DBG_LVL_ERROR, "MacTableLookup FAILE with A2 "MACSTR"\n", MAC2STR(pHeader->Addr2));
  			return;
  		}
-@@ -7538,6 +7582,18 @@ static VOID WpaEAPOLKeyAction(
+@@ -7538,6 +7583,18 @@ static VOID WpaEAPOLKeyAction(
  	tr_entry = &tr_ctl->tr_entry[pEntry->wcid];
  	pSecConfig = &pEntry->SecConfig;
  	pHandshake4Way = &pSecConfig->Handshake;
@@ -268,7 +263,7 @@ Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
  
  	/* The value 1 shall be used for all EAPOL-Key frames to and from a STA when */
  	/* neither the group nor pairwise ciphers are CCMP for Key Descriptor 1.*/
-@@ -7571,6 +7627,9 @@ static VOID WpaEAPOLKeyAction(
+@@ -7571,6 +7628,9 @@ static VOID WpaEAPOLKeyAction(
  		/* An EAPOL-Key frame that is sent by the Supplicant in response to an EAPOL-*/
  		/* Key frame from the Authenticator must not have the Ack bit set.*/
  		if (peerKeyInfo.KeyAck == 1) {
@@ -278,7 +273,7 @@ Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
  			/* The frame is snet by Authenticator. So the Supplicant side shall handle this.*/
  			/*
  				IOT with 3COM 3CRWE454G72, Mode : WL-525 : According to 802.11i spec, actually we don't need to check the peerKeyInfo.Secure == 0 form peer RootAP
-@@ -7615,6 +7674,11 @@ static VOID WpaEAPOLKeyAction(
+@@ -7615,6 +7675,11 @@ static VOID WpaEAPOLKeyAction(
  		} else {
  			/* The frame is snet by Supplicant.So the Authenticator side shall handle this. */
  #ifdef CONFIG_AP_SUPPORT
@@ -290,7 +285,7 @@ Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
  			if ((peerKeyInfo.KeyMic == 1) && (peerKeyInfo.Request == 1)
  				&& (peerKeyInfo.Error == 1)) {
  				/* The Supplicant uses a single Michael MIC Failure Report frame */
-@@ -7642,14 +7706,6 @@ static VOID WpaEAPOLKeyAction(
+@@ -7642,14 +7707,6 @@ static VOID WpaEAPOLKeyAction(
  					1. message 2 of 4-way HS in WPA or WPA2
  					2. message 4 of 4-way HS in WPA
  					*/

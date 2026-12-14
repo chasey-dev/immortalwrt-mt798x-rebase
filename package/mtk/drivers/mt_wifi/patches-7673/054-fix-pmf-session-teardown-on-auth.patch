@@ -253,7 +253,7 @@ Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
 -						pEntry->Sst = SST_AUTH;
 -				}
 +				pEntry->AuthState = AS_AUTH_OPEN;
-+				/* Keep the association until reassociation completes. */
++				/*According to specific, if it already in SST_ASSOC, it can not go back */
 +				if (pEntry->Sst != SST_ASSOC)
 +					pEntry->Sst = SST_AUTH;
  

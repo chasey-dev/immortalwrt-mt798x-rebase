@@ -13,18 +13,15 @@ Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
 ---
 --- a/mt_wifi/embedded/common/wnm.c
 +++ b/mt_wifi/embedded/common/wnm.c
-@@ -3522,9 +3522,8 @@ VOID ReceiveWNMNotifyReq(IN PRTMP_ADAPTE
+@@ -3522,7 +3522,6 @@ VOID ReceiveWNMNotifyReq(IN PRTMP_ADAPTE
  #ifdef MAP_R2
  	PNET_DEV NetDev = NULL;
  	ULONG VarLen = 0;
 -	PWNM_CTRL pWNMCtrl = NULL;
  	UCHAR APIndex;
--#endif
-+#endif /* MAP_R2 */
+ #endif
  #ifdef MBO_SUPPORT
- 	struct wifi_dev *pWdev = wdev_search_by_address(pAd, WNMFrame->Hdr.Addr1);
- 
-@@ -3550,30 +3549,24 @@ OptionalElementLen = (UINT)Elem->MsgLen
+@@ -3550,19 +3549,15 @@ OptionalElementLen = (UINT)Elem->MsgLen
  
  
  #ifdef MAP_R2
@@ -47,22 +44,16 @@ Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
  
  	VarLen = Elem->MsgLen -
  		(sizeof(HEADER_802_11) + sizeof(WNMFrame->Category));
- 
--	SendWNMNotifyEvent(NetDev,
--							 WNMFrame->Hdr.Addr2,
--							 (PUCHAR)&(WNMFrame->Category),
--							 VarLen);
--#endif
-+	SendWNMNotifyEvent(NetDev, WNMFrame->Hdr.Addr2,
-+		(PUCHAR)&(WNMFrame->Category), VarLen);
-+#endif /* MAP_R2 */
+@@ -3573,7 +3568,7 @@ OptionalElementLen = (UINT)Elem->MsgLen
+ 							 VarLen);
+ #endif
  
 -	while ((pos+1) <= OptionalElementLen) {
 +	while (pos + 2 <= OptionalElementLen) {
  		ElementID = WNMFrame->u.WNM_NOTIFY_REQ.Variable[pos];
  		ElementLen = WNMFrame->u.WNM_NOTIFY_REQ.Variable[pos+1];
  
-@@ -3586,6 +3579,8 @@ OptionalElementLen = (UINT)Elem->MsgLen
+@@ -3586,6 +3581,8 @@ OptionalElementLen = (UINT)Elem->MsgLen
  
  		switch (ElementID) {
  		case IE_VENDOR_SPECIFIC:

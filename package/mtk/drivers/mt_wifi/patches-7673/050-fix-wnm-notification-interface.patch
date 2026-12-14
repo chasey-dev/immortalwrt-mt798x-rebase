@@ -1,14 +1,18 @@
 From: chasey-dev <ellenyoung0912@gmail.com>
 Subject: [PATCH] mtk: mt_wifi: validate WNM notification requests
 
-ReceiveWNMNotifyReq() can match a BSSID without a network device
-and pass a NULL device to SendWNMNotifyEvent(). Search only the
-configured BSSes and skip the MAP event if the device is missing.
+With MAP R2 enabled, ReceiveWNMNotifyReq() can match a BSSID
+without a network device and pass NULL to SendWNMNotifyEvent().
+Limit the search to configured BSSes and return if the matching
+BSS has no network device.
 
-Check that each optional element has a complete header and that a
-vendor element contains both the OUI and the type before reading
-those fields.
+An optional element needs a two-byte header. A vendor element must
+also contain the OUI and its type before the MBO parser can use it.
 
+The check for the extra byte carrying the MBO cellular data
+capability is taken from a patch posted by hanwckf.
+
+Link: https://github.com/hanwckf/immortalwrt-mt798x/commit/07a9d298f2bba66b1e274bf4b8b1949d920ad8d1
 Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
 ---
 --- a/mt_wifi/embedded/common/wnm.c
@@ -62,3 +66,12 @@ Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
  			if (NdisEqualMemory(wfa_oui, &WNMFrame->u.WNM_NOTIFY_REQ.Variable[pos], 3)) {
  #ifdef MBO_SUPPORT
  				UINT8 ouiType = WNMFrame->u.WNM_NOTIFY_REQ.Variable[pos+3];
+@@ -3604,6 +3601,8 @@ OptionalElementLen = (UINT)Elem->MsgLen
+ 							, bIndicateNPC);
+ 						break;
+ 					case MBO_OUI_CELLULAR_DATA_CAPABILITY:
++						if (ElementLen < 5)
++							break;
+ 						MboStaInfoCDC.cdc = WNMFrame->u.WNM_NOTIFY_REQ.Variable[pos+4];
+ 						MboStaInfoCDC.npc_num = 0;
+ 						MboIndicateStaInfoToDaemon(pAd

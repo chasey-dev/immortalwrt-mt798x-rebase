@@ -1,0 +1,273 @@
+From: chasey-dev <ellenyoung0912@gmail.com>
+Subject: [PATCH] mtk: mt_wifi: check PMF before tearing down station state
+
+ap_peer_auth_req_at_idle_action() can release TWT agreements and
+BA sessions or remove the station before starting an SA Query.
+
+Check for a secured PMF association first. Reuse the temporary
+rejection and SA Query path for a new authentication request and
+ignore confirmations while the association is protected.
+
+Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
+---
+--- a/mt_wifi/embedded/fsm/ap_mgmt_auth.c
++++ b/mt_wifi/embedded/fsm/ap_mgmt_auth.c
+@@ -615,6 +615,34 @@ VOID ap_peer_auth_req_at_idle_action(RTM
+ 
+ 	pEntry = MacTableLookup(pAd, pAuth_info->addr2);
+ 
++#ifdef DOT11W_PMF_SUPPORT
++	if (pEntry && IS_ENTRY_CLIENT(pEntry) && pEntry->SecConfig.PmfCfg.UsePMFConnect &&
++	    tr_ctl->tr_entry[pEntry->wcid].PortSecured == WPA_802_1X_PORT_SECURED) {
++		if (pEntry->SecConfig.PmfCfg.SAQueryStatus == SAQ_IDLE) {
++			pRcvHdr = (PHEADER_802_11)Elem->Msg;
++			ap_peer_auth_simple_rsp_gen_and_send(pAd, pRcvHdr,
++				pAuth_info->auth_alg, pAuth_info->auth_seq + 1,
++				MLME_ASSOC_REJ_TEMPORARILY);
++			PMF_MlmeSAQueryReq(pAd, pEntry);
++		}
++#ifdef WAPP_SUPPORT
++		if (!pAd->CommonCfg.bWappSupportDisabled) {
++			status_code = MLME_ASSOC_REJ_TEMPORARILY;
++			wapp_auth_fail = MLME_ASSOC_REJ_TEMP;
++		}
++#endif /* WAPP_SUPPORT */
++#ifdef WIFI_DIAG
++		diag_conn_error(pAd, apidx, pAuth_info->addr2,
++				DIAG_CONN_AUTH_FAIL, REASON_REJ_TEMPORARILY);
++#endif /* WIFI_DIAG */
++#ifdef CONN_FAIL_EVENT
++		ApSendConnFailMsg(pAd, pMbss->Ssid, pMbss->SsidLen,
++				  pAuth_info->addr2, REASON_CIPHER_SUITE_REJECTED);
++#endif /* CONN_FAIL_EVENT */
++		goto auth_failure;
++	}
++#endif /* DOT11W_PMF_SUPPORT */
++
+ #ifdef DOT11_HE_AX
+ #ifdef WIFI_TWT_SUPPORT
+ 	/* Check and remove TWT agrt to FW for unexpectedly leaved STA before. */
+@@ -680,45 +708,6 @@ VOID ap_peer_auth_req_at_idle_action(RTM
+ 			}
+ 		}
+ 
+-#ifdef DOT11W_PMF_SUPPORT
+-
+-		if ((pEntry->SecConfig.PmfCfg.UsePMFConnect == TRUE)
+-			&& (tr_entry->PortSecured == WPA_802_1X_PORT_SECURED)) {
+-#ifdef DOT11_SAE_SUPPORT
+-			/* WPA3-PSK case : To prevent from auth flood attack  */
+-			if ((IS_AKM_WPA3PSK(AkmMap) || IS_AKM_SUITEB_SHA256(AkmMap) || IS_AKM_SUITEB_SHA384(AkmMap) ||
+-				IS_AKM_WPA3(AkmMap)) && pEntry->SecConfig.ft_only == FALSE) {
+-#ifdef DOT11R_FT_SUPPORT
+-				if (!wdev->FtCfg.FtCapFlag.Dot11rFtEnable) {
+-#endif
+-					if ((pAuth_info->auth_alg == AUTH_MODE_FT) ||
+-						(pAuth_info->auth_alg == AUTH_MODE_KEY) ||
+-						(pAuth_info->auth_alg == AUTH_MODE_FILS) ||
+-						(pAuth_info->auth_alg == AUTH_MODE_FILS_PFS)) {
+-						MTWF_DBG(pAd, DBG_CAT_AP, DBG_SUBCAT_ALL, DBG_LVL_NOTICE,
+-							"SAE_AUTH_FLOOD Attack !\n");
+-						goto auth_failure;
+-					}
+-#ifdef DOT11R_FT_SUPPORT
+-				}
+-#endif
+-			} else {
+-#endif //DOT11_SAE_SUPPORT
+-			if ((IS_AKM_WPA2_SHA256(AkmMap) || IS_AKM_WPA2PSK_SHA256(AkmMap)) &&
+-				pEntry->SecConfig.ft_only == FALSE) {
+-				if (!wdev->FtCfg.FtCapFlag.Dot11rFtEnable) {
+-					if ((pAuth_info->auth_alg == AUTH_MODE_FT) ||
+-						(pAuth_info->auth_alg == AUTH_MODE_SAE) ||
+-						(pAuth_info->auth_alg == AUTH_MODE_KEY) ||
+-						(pAuth_info->auth_alg == AUTH_MODE_FILS) ||
+-						(pAuth_info->auth_alg == AUTH_MODE_FILS_PFS))
+-						goto auth_failure;
+-				}
+-			}
+-			}
+-		}
+-#endif /* DOT11W_PMF_SUPPORT */
+-
+ 		/* If wdev bandix does not match to pEntry bandidex, remove entry. */
+ 		WdevBandIdx = HcGetBandByWdev(&pAd->ApCfg.MBSSID[pEntry->func_tb_idx].wdev);
+ 		ChBandIdx = HcGetBandByWdev(wdev);
+@@ -1114,49 +1103,10 @@ VOID ap_peer_auth_req_at_idle_action(RTM
+ 		UCHAR sae_conn_type;
+ 		UCHAR *pmk;
+ 		UCHAR Instance_created = 0;
+-#ifdef DOT11W_PMF_SUPPORT
+-
+-		if (pEntry) {
+-			tr_entry = &tr_ctl->tr_entry[pEntry->wcid];
+-#if defined(CONFIG_MAP_SUPPORT) && defined(A4_CONN)
++#if defined(DOT11W_PMF_SUPPORT) && defined(CONFIG_MAP_SUPPORT) && defined(A4_CONN)
++		if (pEntry)
+ 			map_a4_peer_disable(pAd, pEntry, TRUE);
+-#endif
+-
+-			if ((pEntry->SecConfig.PmfCfg.UsePMFConnect == TRUE)
+-				&& (tr_entry->PortSecured == WPA_802_1X_PORT_SECURED)) {
+-#ifdef WAPP_SUPPORT
+-				if (!pAd->CommonCfg.bWappSupportDisabled)
+-					status_code = MLME_ASSOC_REJ_TEMPORARILY;
+-#endif
+-				if (pEntry->SecConfig.PmfCfg.SAQueryStatus == SAQ_IDLE) {
+-					ap_peer_auth_simple_rsp_gen_and_send(pAd,
+-								    pRcvHdr,
+-								    pAuth_info->auth_alg,
+-								    pAuth_info->auth_seq + 1,
+-								    MLME_ASSOC_REJ_TEMPORARILY);
+-					PMF_MlmeSAQueryReq(pAd, pEntry);
+-				}
+-#ifdef WAPP_SUPPORT
+-				if (!pAd->CommonCfg.bWappSupportDisabled)
+-					wapp_auth_fail = MLME_ASSOC_REJ_TEMP;
+-#endif /* WAPP_SUPPORT */
+-#ifdef WIFI_DIAG
+-				diag_conn_error(pAd, apidx, pAuth_info->addr2,
+-					DIAG_CONN_AUTH_FAIL, REASON_REJ_TEMPORARILY);
+-#endif
+-#ifdef CONN_FAIL_EVENT
+-				ApSendConnFailMsg(pAd,
+-					pAd->ApCfg.MBSSID[apidx].Ssid,
+-					pAd->ApCfg.MBSSID[apidx].SsidLen,
+-					pAuth_info->addr2,
+-					REASON_CIPHER_SUITE_REJECTED);
+-#endif
+-
+-				goto auth_failure;
+-			}
+-		}
+-
+-#endif /* DOT11W_PMF_SUPPORT */
++#endif /* DOT11W_PMF_SUPPORT && CONFIG_MAP_SUPPORT && A4_CONN */
+ 		/* ap is passive, so do not consider the return value of sae_handle_auth */
+ 		sae_handle_auth(pAd, &pAd->SaeCfg, Elem->Msg, Elem->MsgLen,
+ 				pMbss->wdev.SecConfig.PSK,
+@@ -1232,49 +1182,10 @@ VOID ap_peer_auth_req_at_idle_action(RTM
+ 		UCHAR sae_conn_type;
+ 		UCHAR *pmk;
+ 		UCHAR Instance_created = 0;
+-#ifdef DOT11W_PMF_SUPPORT
+-
+-		if (pEntry) {
+-			tr_entry = &tr_ctl->tr_entry[pEntry->wcid];
+-#if defined(CONFIG_MAP_SUPPORT) && defined(A4_CONN)
++#if defined(DOT11W_PMF_SUPPORT) && defined(CONFIG_MAP_SUPPORT) && defined(A4_CONN)
++		if (pEntry)
+ 			map_a4_peer_disable(pAd, pEntry, TRUE);
+-#endif
+-
+-			if ((pEntry->SecConfig.PmfCfg.UsePMFConnect == TRUE)
+-				&& (tr_entry->PortSecured == WPA_802_1X_PORT_SECURED)) {
+-#ifdef WAPP_SUPPORT
+-				if (!pAd->CommonCfg.bWappSupportDisabled)
+-					status_code = MLME_ASSOC_REJ_TEMPORARILY;
+-#endif
+-				if (pEntry->SecConfig.PmfCfg.SAQueryStatus == SAQ_IDLE) {
+-					ap_peer_auth_simple_rsp_gen_and_send(pAd,
+-								    pRcvHdr,
+-								    pAuth_info->auth_alg,
+-								    pAuth_info->auth_seq + 1,
+-								    MLME_ASSOC_REJ_TEMPORARILY);
+-					PMF_MlmeSAQueryReq(pAd, pEntry);
+-				}
+-#ifdef WAPP_SUPPORT
+-				if (!pAd->CommonCfg.bWappSupportDisabled)
+-					wapp_auth_fail = MLME_ASSOC_REJ_TEMP;
+-#endif /* WAPP_SUPPORT */
+-#ifdef WIFI_DIAG
+-				diag_conn_error(pAd, apidx, pAuth_info->addr2,
+-					DIAG_CONN_AUTH_FAIL, REASON_REJ_TEMPORARILY);
+-#endif
+-#ifdef CONN_FAIL_EVENT
+-				ApSendConnFailMsg(pAd,
+-					pAd->ApCfg.MBSSID[apidx].Ssid,
+-					pAd->ApCfg.MBSSID[apidx].SsidLen,
+-					pAuth_info->addr2,
+-					REASON_CIPHER_SUITE_REJECTED);
+-#endif
+-
+-				goto auth_failure;
+-			}
+-		}
+-
+-#endif /* DOT11W_PMF_SUPPORT */
++#endif /* DOT11W_PMF_SUPPORT && CONFIG_MAP_SUPPORT && A4_CONN */
+ 		/* ap is passive, so do not consider the retrun value of sae_handle_auth */
+ 		sae_handle_auth(pAd, &pAd->SaeCfg, Elem->Msg, Elem->MsgLen,
+ 				pMbss->wdev.SecConfig.PSK,
+@@ -1359,54 +1270,13 @@ VOID ap_peer_auth_req_at_idle_action(RTM
+ #if defined(CONFIG_MAP_SUPPORT) && defined(A4_CONN)
+ 				map_a4_peer_disable(pAd, pEntry, TRUE);
+ #endif
+-#ifdef DOT11W_PMF_SUPPORT
+-
+-				if ((pEntry->SecConfig.PmfCfg.UsePMFConnect == TRUE)
+-					&& (tr_entry->PortSecured == WPA_802_1X_PORT_SECURED)
+-					&& (IS_AKM_SAE_SHA256(pMbss->wdev.SecConfig.AKMMap))) {
+-#ifdef WAPP_SUPPORT
+-					if (!pAd->CommonCfg.bWappSupportDisabled)
+-						status_code = MLME_ASSOC_REJ_TEMPORARILY;
+-#endif
+-					if (pEntry->SecConfig.PmfCfg.SAQueryStatus == SAQ_IDLE) {
+-						ap_peer_auth_simple_rsp_gen_and_send(pAd,
+-											pRcvHdr,
+-											pAuth_info->auth_alg,
+-											pAuth_info->auth_seq + 1,
+-											MLME_ASSOC_REJ_TEMPORARILY);
+-						PMF_MlmeSAQueryReq(pAd, pEntry);
+-					}
+-#ifdef WAPP_SUPPORT
+-					if (!pAd->CommonCfg.bWappSupportDisabled)
+-						wapp_auth_fail = MLME_ASSOC_REJ_TEMP;
+-#endif /* WAPP_SUPPORT */
+-#ifdef WIFI_DIAG
+-					diag_conn_error(pAd, apidx, pAuth_info->addr2,
+-						DIAG_CONN_AUTH_FAIL, REASON_REJ_TEMPORARILY);
+-#endif
+-#ifdef CONN_FAIL_EVENT
+-					ApSendConnFailMsg(pAd,
+-						pAd->ApCfg.MBSSID[apidx].Ssid,
+-						pAd->ApCfg.MBSSID[apidx].SsidLen,
+-						pAuth_info->addr2,
+-						REASON_CIPHER_SUITE_REJECTED);
+-#endif
+-
+-					goto auth_failure;
+-				}
+-
+-				if ((pEntry->SecConfig.PmfCfg.UsePMFConnect == FALSE)
+-					|| (tr_entry->PortSecured != WPA_802_1X_PORT_SECURED))
+-#endif /* DOT11W_PMF_SUPPORT */
+-				{
+ #ifdef DOT11_SAE_SUPPORT
+-					pEntry->SecConfig.sae_authenticated = FALSE;
++				pEntry->SecConfig.sae_authenticated = FALSE;
+ #endif /* DOT11_SAE_SUPPORT */
+-					pEntry->AuthState = AS_AUTH_OPEN;
+-					/*According to specific, if it already in SST_ASSOC, it can not go back */
+-					if (pEntry->Sst != SST_ASSOC)
+-						pEntry->Sst = SST_AUTH;
+-				}
++				pEntry->AuthState = AS_AUTH_OPEN;
++				/*According to specific, if it already in SST_ASSOC, it can not go back */
++				if (pEntry->Sst != SST_ASSOC)
++					pEntry->Sst = SST_AUTH;
+ 
+ 				ap_peer_auth_simple_rsp_gen_and_send(pAd, pRcvHdr,
+ 					pAuth_info->auth_alg, pAuth_info->auth_seq + 1, MLME_SUCCESS);
+@@ -1592,6 +1462,11 @@ VOID ap_peer_auth_confirm_action(RTMP_AD
+ 	pEntry = &pAd->MacTab.Content[Elem->Wcid];
+ 
+ 	if (pEntry && IS_ENTRY_CLIENT(pEntry)) {
++#ifdef DOT11W_PMF_SUPPORT
++		if (pEntry->SecConfig.PmfCfg.UsePMFConnect &&
++		    pAd->tr_ctl.tr_entry[pEntry->wcid].PortSecured == WPA_802_1X_PORT_SECURED)
++			goto error;
++#endif /* DOT11W_PMF_SUPPORT */
+ 		if (!RTMPEqualMemory(auth_info->addr1, pAd->ApCfg.MBSSID[pEntry->func_tb_idx].wdev.bssid, MAC_ADDR_LEN)) {
+ 			MacTableDeleteEntry(pAd, pEntry->wcid, pEntry->Addr);
+ 			pEntry = NULL;

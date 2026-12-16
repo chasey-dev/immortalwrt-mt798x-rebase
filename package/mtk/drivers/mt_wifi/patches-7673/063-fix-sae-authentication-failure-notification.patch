@@ -1,0 +1,26 @@
+From: chasey-dev <ellenyoung0912@gmail.com>
+Subject: [PATCH] mtk: mt_wifi: report SAE failure after discarding a commit
+
+When sae_handle_auth() silently discards a commit, it deletes the
+SAE instance and releases its retry timer. The local pointer is
+still set, so sae_handle_auth() returns TRUE and the station stays
+in AUTH_FSM_WAIT_SAE with no timer to retry the exchange.
+
+Clear the pointer after deletion so the station can retry without
+sending a response to the discarded commit.
+
+Taken from the mt_wifi patch posted by hanwckf.
+
+Link: https://github.com/hanwckf/immortalwrt-mt798x/commit/07a9d298f2bba66b1e274bf4b8b1949d920ad8d1
+Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
+---
+--- a/mt_wifi/embedded/security/sae.c
++++ b/mt_wifi/embedded/security/sae.c
+@@ -1184,6 +1184,7 @@ UCHAR sae_handle_auth(
+ 			break;
+ 		} else if (res == SAE_SILENTLY_DISCARDED) {
+ 			delete_sae_instance(pSaeIns);
++			pSaeIns = NULL;
+ 			goto unfinished;
+ 		} else if (res != MLME_SUCCESS) {
+ 			if ((pSaeIns->state == SAE_NOTHING) || (pSaeIns->state == SAE_COMMITTED)) {

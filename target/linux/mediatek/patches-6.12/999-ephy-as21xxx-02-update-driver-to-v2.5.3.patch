@@ -9491,7 +9491,7 @@ index 8917052..7e700cc 100644
 +}
 +
 +static ssize_t aeon_sds_restart_read_proc(struct file *file, char __user *buffer,
-+				   size_t count, loff_t *pos)
++					   size_t count, loff_t *pos)
 +{
 +	printk_sds_restart_usage();
 +

@@ -2159,6 +2159,9 @@ static int hnat_foe_entry_commit(struct foe_entry *foe,
 	/* We must ensure all info has been updated */
 	dma_wmb();
 
+	if (state == BIND)
+		foe_bind_bitmap_set(foe);
+
 	return 0;
 }
 
@@ -4135,6 +4138,9 @@ static int mtk_464xlat_post_process(struct sk_buff *skb, const struct net_device
 	/* We must ensure all info has been updated before set to hw */
 	wmb();
 	memcpy(foe, &entry, sizeof(struct foe_entry));
+
+	if (entry.bfib1.state == BIND)
+		foe_bind_bitmap_set(foe);
 
 	return 0;
 }

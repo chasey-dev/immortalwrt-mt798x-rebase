@@ -15,20 +15,32 @@ Signed-off-by: Tianling Shen <cnsztl@immortalwrt.org>
 (cherry picked from commit 6e4641e185d08dc48298c32157fbcb12aa831d08)
 ```
 
-### MTK OpenWrt Feeds: [fed7034](https://github.com/mediatek/mtk-openwrt-feeds/commit/fed7034f0330ac62f9777396f0dd14e4bbca7ce8)
+### MTK OpenWrt Feeds: [dc15e8a](https://github.com/mediatek/mtk-openwrt-feeds/commit/dc15e8aadeace4d739cade5d11907559b9bb1bcc)
 
 ```
-[kernel-6.12][common][mmc][Add emmc support for mt7986]
+[kernel-6.12][common][eth/ppe][Fix build warnings and errors for 32-bit and config compatibility]
 
 [Description]
-Add emmc support for mt7986 on OpenWrt25.12 kernel-6.12.
-1) Add mt7986 emmc dtso
-2) Add dtso compile option in filogic.mk
+Fix build warnings and errors for 32-bit and config compatibility.
+ - Fix build error without CONFIG_XFRM.
+ - Fix 64-bit division by using div64_u64().
+ - Fix printf format warning by casting addr to unsigned long long.
+ - Guard usxgmii debugfs entry with CONFIG_PCS_MTK_USXGMII.
+
+[Root Cause]
+N/A
+
+[Solution]
+N/A
+
+[How to Verify]
+N/A
 
 [Info to Customer]
 N/A
 
-Change-Id: I91cb3d72b4c7f19e3e94f0daea5f5a9bce3f6796
+
+Change-Id: I97a527f70bd320612c211206602e622fc6cf6fff
 ```
 
 ### l1parser: [081bb31](https://github.com/chasey-dev/l1parser/commit/081bb31211efc74594d25bfd1bb5811f3408a205)

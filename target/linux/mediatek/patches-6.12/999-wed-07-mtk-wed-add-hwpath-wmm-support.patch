@@ -1,18 +1,7 @@
----
-[v3] net: ethernet: mtk_wed: add hardware path WMM support
-
-Add WMM (WiFi Multimedia) QoS support to WED hardware offload path
-for proper traffic prioritization.
----
-v3: Refined WMM queue management.
-v2: Enhanced QoS mapping.
-v1: Initial WMM hardware path support.
----
-
-From 1eecf150f97d1f0c985302bc715ebec8121c1208 Mon Sep 17 00:00:00 2001
+From aac04ac461905ab9961f26f2fafe1274c6c9fe15 Mon Sep 17 00:00:00 2001
 From: Rex Lu <rex.lu@mediatek.com>
 Date: Mon, 23 Dec 2024 16:27:20 +0800
-Subject: [PATCH 07/15] mtk wed add hwpath wmm support
+Subject: [PATCH 07/22] mtk wed add hwpath wmm support
 
 Signed-off-by: Rex Lu <rex.lu@mediatek.com>
 ---
@@ -23,9 +12,11 @@ Signed-off-by: Rex Lu <rex.lu@mediatek.com>
  include/linux/netdevice.h                     |  1 +
  5 files changed, 22 insertions(+), 18 deletions(-)
 
+diff --git a/drivers/net/ethernet/mediatek/mtk_ppe.c b/drivers/net/ethernet/mediatek/mtk_ppe.c
+index 81708b5..efb567a 100644
 --- a/drivers/net/ethernet/mediatek/mtk_ppe.c
 +++ b/drivers/net/ethernet/mediatek/mtk_ppe.c
-@@ -705,7 +705,7 @@ int mtk_foe_entry_set_tops_entry(struct
+@@ -731,7 +731,7 @@ int mtk_foe_entry_set_tops_entry(struct mtk_eth *eth, struct mtk_foe_entry *entr
  
  int mtk_foe_entry_set_wdma(struct mtk_eth *eth, struct mtk_foe_entry *entry,
  			   int wdma_idx, int txq, int bss, int wcid,
@@ -34,7 +25,7 @@ Signed-off-by: Rex Lu <rex.lu@mediatek.com>
  {
  	struct mtk_foe_mac_info *l2 = mtk_foe_entry_l2(eth, entry);
  	u32 *ib2 = mtk_foe_entry_ib2(eth, entry);
-@@ -718,6 +718,7 @@ int mtk_foe_entry_set_wdma(struct mtk_et
+@@ -744,6 +744,7 @@ int mtk_foe_entry_set_wdma(struct mtk_eth *eth, struct mtk_foe_entry *entry,
  		l2->w3info = FIELD_PREP(MTK_FOE_WINFO_WCID_V3, wcid) |
  			     FIELD_PREP(MTK_FOE_WINFO_BSS_V3, bss);
  		l2->amsdu = FIELD_PREP(MTK_FOE_WINFO_AMSDU_EN, amsdu_en);
@@ -42,9 +33,11 @@ Signed-off-by: Rex Lu <rex.lu@mediatek.com>
  		break;
  	case 2:
  		*ib2 &= ~MTK_FOE_IB2_PORT_MG_V2;
+diff --git a/drivers/net/ethernet/mediatek/mtk_ppe.h b/drivers/net/ethernet/mediatek/mtk_ppe.h
+index 6e64346..fdfb7d5 100644
 --- a/drivers/net/ethernet/mediatek/mtk_ppe.h
 +++ b/drivers/net/ethernet/mediatek/mtk_ppe.h
-@@ -446,7 +446,7 @@ int mtk_foe_entry_set_tops_entry(struct
+@@ -451,7 +451,7 @@ int mtk_foe_entry_set_tops_entry(struct mtk_eth *eth, struct mtk_foe_entry *entr
  				 int tops_entry);
  int mtk_foe_entry_set_wdma(struct mtk_eth *eth, struct mtk_foe_entry *entry,
  			   int wdma_idx, int txq, int bss, int wcid,
@@ -53,9 +46,11 @@ Signed-off-by: Rex Lu <rex.lu@mediatek.com>
  int mtk_foe_entry_set_queue(struct mtk_eth *eth, struct mtk_foe_entry *entry,
  			    unsigned int queue);
  int mtk_foe_entry_commit(struct mtk_ppe *ppe, struct mtk_flow_entry *entry);
+diff --git a/drivers/net/ethernet/mediatek/mtk_ppe_offload.c b/drivers/net/ethernet/mediatek/mtk_ppe_offload.c
+index a4fc603..9b106e4 100644
 --- a/drivers/net/ethernet/mediatek/mtk_ppe_offload.c
 +++ b/drivers/net/ethernet/mediatek/mtk_ppe_offload.c
-@@ -103,31 +103,31 @@ mtk_flow_offload_mangle_eth(const struct
+@@ -103,31 +103,31 @@ mtk_flow_offload_mangle_eth(const struct flow_action_entry *act, void *eth)
  static int
  mtk_flow_get_wdma_info(struct net_device *dev, const u8 *addr, struct mtk_wdma_info *info)
  {
@@ -102,7 +97,7 @@ Signed-off-by: Rex Lu <rex.lu@mediatek.com>
  
  	return 0;
  }
-@@ -344,9 +344,10 @@ mtk_flow_set_output_device(struct mtk_et
+@@ -344,9 +344,10 @@ mtk_flow_set_output_device(struct mtk_eth *eth, struct mtk_foe_entry *foe,
  	u16 push_vid = 0;
  	u8 dsa_queue_count = READ_ONCE(eth->dsa_queue_count);
  
@@ -114,9 +109,11 @@ Signed-off-by: Rex Lu <rex.lu@mediatek.com>
  		if (mtk_is_netsys_v2_or_greater(eth)) {
  			switch (info.wdma_idx) {
  			case 0:
+diff --git a/drivers/net/ethernet/mediatek/mtk_wed.h b/drivers/net/ethernet/mediatek/mtk_wed.h
+index b49aee9..aa8fe81 100644
 --- a/drivers/net/ethernet/mediatek/mtk_wed.h
 +++ b/drivers/net/ethernet/mediatek/mtk_wed.h
-@@ -62,6 +62,7 @@ struct mtk_wdma_info {
+@@ -59,6 +59,7 @@ struct mtk_wdma_info {
  	u16 wcid;
  	u8 bss;
  	u8 amsdu;
@@ -124,13 +121,18 @@ Signed-off-by: Rex Lu <rex.lu@mediatek.com>
  };
  
  #ifdef CONFIG_NET_MEDIATEK_SOC_WED
+diff --git a/include/linux/netdevice.h b/include/linux/netdevice.h
+index 70c65c6..716ae11 100644
 --- a/include/linux/netdevice.h
 +++ b/include/linux/netdevice.h
-@@ -873,6 +873,7 @@ struct net_device_path {
+@@ -875,6 +875,7 @@ struct net_device_path {
  			u16 wcid;
  			u8 bss;
  			u8 amsdu;
 +			u8 tid;
  		} mtk_wdma;
  		struct {
- 			union nf_inet_addr sip;
+ 			u8 h_source[ETH_ALEN];
+-- 
+2.45.2
+

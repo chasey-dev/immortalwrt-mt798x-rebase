@@ -405,14 +405,17 @@ int entry_detail(u32 ppe_id, int index)
 {
 	struct foe_entry *entry;
 	struct mtk_hnat *h = hnat_priv;
-	u32 *p;
-	u32 i = 0;
-	u32 print_cnt;
-	unsigned char h_dest[ETH_ALEN];
-	unsigned char h_source[ETH_ALEN];
-	unsigned char new_h_dest[ETH_ALEN];
 	unsigned char new_h_source[ETH_ALEN];
-	__be32 saddr, daddr, nsaddr, ndaddr;
+	unsigned char new_h_dest[ETH_ALEN];
+	unsigned char h_source[ETH_ALEN];
+	unsigned char h_dest[ETH_ALEN];
+	__be32 nsaddr, ndaddr;
+	__be32 saddr, daddr;
+	unsigned int len = 0;
+	char raw[512];
+	u32 print_cnt;
+	u32 *p;
+	u32 i;
 
 	if (ppe_id >= CFG_PPE_NUM)
 		return -EINVAL;
@@ -430,15 +433,15 @@ int entry_detail(u32 ppe_id, int index)
 	p = (uint32_t *)entry;
 	pr_info("==========<PPE_ID=%d, Flow Table Entry=%d (%p)>===============\n",
 		ppe_id, index, entry);
-	if (debug_level >= 2) {
-		if (hnat_priv->data->version == MTK_HNAT_V3)
-			print_cnt = 28;
-		else
-			print_cnt = 20;
+	if (hnat_priv->data->version == MTK_HNAT_V3)
+		print_cnt = 28;
+	else
+		print_cnt = 20;
 
-		for (i = 0; i < print_cnt; i++)
-			pr_info("%02d: %08X\n", i, *(p + i));
-	}
+	for (i = 0; i < print_cnt; i++)
+		len += scnprintf(raw + len, sizeof(raw) - len, "%02u: %08X\n",
+				 i, p[i]);
+	pr_info("%s", raw);
 	pr_info("-----------------<Flow Info>------------------\n");
 	pr_info("Information Block 1: %08X\n", entry->info_blk1);
 
@@ -3814,7 +3817,6 @@ static ssize_t hnat_static_entry_write(struct file *file,
 	wmb();
 	memcpy(foe, &entry, sizeof(entry));
 
-	debug_level = 7;
 	entry_detail(ppe_id, hash);
 
 	return len;

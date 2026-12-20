@@ -1,5 +1,5 @@
 ---
-[v3] netdevice: Add tunnel offload device path type
+[v4] netdevice: Add tunnel offload device path type
 
 Support tunnel hardware offload by extending enum net_device_path_type with
 tunnel related definitions and extending struct net_device_path with essential
@@ -7,6 +7,7 @@ tunnel related parameters.
 The "dst" is used to find xfrm_state for supporting tunnl over IPSec.
 
 ---
+v4: Add GRETAP flow offload support for NPU
 v3: Add PPTP flow offload support for NPU
 v2: Support tunnel over IPSec hardware offload
 v1: Add L2TP flow offload support for NPU
@@ -14,16 +15,17 @@ v1: Add L2TP flow offload support for NPU
 
 --- a/include/linux/netdevice.h
 +++ b/include/linux/netdevice.h
-@@ -840,6 +840,8 @@ enum net_device_path_type {
+@@ -840,6 +840,9 @@ enum net_device_path_type {
  	DEV_PATH_DSA,
  	DEV_PATH_MACVLAN,
  	DEV_PATH_MTK_WDMA,
 +	DEV_PATH_L2TP,
 +	DEV_PATH_PPTP,
++	DEV_PATH_GRETAP,
  };
  
  struct net_device_path {
-@@ -873,9 +875,35 @@ struct net_device_path {
+@@ -873,9 +876,35 @@ struct net_device_path {
  			u8 amsdu;
  			u8 tid;
  		} mtk_wdma;

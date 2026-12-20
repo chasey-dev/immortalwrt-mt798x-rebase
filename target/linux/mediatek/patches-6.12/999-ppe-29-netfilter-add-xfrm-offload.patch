@@ -1,10 +1,11 @@
 ---
-[v1] netfilter: add xfrm offload
+[v2] netfilter: add xfrm offload
 
 Add IPsec XFRM offload support to netfilter flow table. This implements
 FLOW_OFFLOAD_XMIT_XFRM transmit type and FLOW_ACTION_IPSEC_PUSH action for
 hardware IPsec ESP packet offload.
 ---
+v2: Fix build error without CONFIG_XFRM.
 v1: Add IPSec XFRM offload support to netfilter flow table
 ---
 
@@ -34,15 +35,17 @@ v1: Add IPSec XFRM offload support to netfilter flow table
  	case FLOW_OFFLOAD_XMIT_NEIGH:
  		other_tuple = &flow->tuplehash[!dir].tuple;
  		ifindex = other_tuple->iifidx;
-@@ -651,6 +654,12 @@ static int flow_offload_encap_tunnel(con
+@@ -651,6 +654,14 @@ static int flow_offload_encap_tunnel(con
  		}
  	}
  
++#ifdef CONFIG_XFRM
 +	if (dst && dst_xfrm(dst)) {
 +		entry = flow_action_entry_next(flow_rule);
 +		entry->id = FLOW_ACTION_IPSEC_PUSH;
 +		memcpy(&entry->ipsec.xs, dst->xfrm, sizeof(struct xfrm_state));
 +	}
++#endif
 +
  	return 0;
  }

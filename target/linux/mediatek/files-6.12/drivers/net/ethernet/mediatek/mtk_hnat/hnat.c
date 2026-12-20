@@ -11,6 +11,7 @@
  *   Copyright (C) 2016-2017 John Crispin <blogic@openwrt.org>
  */
 
+#include <linux/bitmap.h>
 #include <linux/dma-mapping.h>
 #include <linux/delay.h>
 #include <linux/etherdevice.h>
@@ -388,6 +389,22 @@ int entry_ip_cmp(struct foe_entry *entry,
 	return ret;
 }
 
+/* Every path that sets an entry to BIND must call this. */
+void foe_bind_bitmap_set(struct foe_entry *entry)
+{
+	struct foe_entry *table;
+	int i;
+
+	for (i = 0; i < CFG_PPE_NUM; i++) {
+		table = hnat_priv->foe_table_cpu[i];
+		if (table && entry >= table && entry < table + hnat_priv->foe_etry_num) {
+			smp_mb__before_atomic();	/* BIND visible before bit */
+			set_bit(entry - table, hnat_priv->foe_bind_bitmap[i]);
+			return;
+		}
+	}
+}
+
 int entry_delete_by_mac(u8 *mac)
 {
 	struct foe_entry *entry = NULL;
@@ -401,12 +418,20 @@ int entry_delete_by_mac(u8 *mac)
 	}
 
 	for (i = 0; i < CFG_PPE_NUM; i++) {
-		entry = hnat_priv->foe_table_cpu[i];
 		cnt = 0;
-		for (index = 0; index < hnat_priv->foe_etry_num; entry++, index++) {
-			if (entry->bfib1.state == BIND &&
-			    entry_mac_cmp(entry, mac, ENTRY_CMP_ANY)) {
+		for_each_set_bit(index, hnat_priv->foe_bind_bitmap[i], hnat_priv->foe_etry_num) {
+			entry = hnat_priv->foe_table_cpu[i] + index;
+			if (entry->bfib1.state != BIND) {
+				clear_bit(index, hnat_priv->foe_bind_bitmap[i]);
+				smp_mb__after_atomic();	/* clear before re-check state */
+				if (entry->bfib1.state != BIND)
+					continue;
+				set_bit(index, hnat_priv->foe_bind_bitmap[i]);
+			}
+			if (entry_mac_cmp(entry, mac, ENTRY_CMP_ANY)) {
 				spin_lock_bh(&hnat_priv->entry_lock);
+				clear_bit(index, hnat_priv->foe_bind_bitmap[i]);
+				smp_mb__after_atomic();	/* clear before INVALID */
 				__entry_delete(entry);
 				spin_unlock_bh(&hnat_priv->entry_lock);
 				if (debug_level >= 2)
@@ -1442,6 +1467,10 @@ static int hnat_start(u32 ppe_id)
 	dev_info(hnat_priv->dev, "PPE%d entry number = %d\n",
 		 ppe_id, hnat_priv->foe_etry_num);
 
+	hnat_priv->foe_bind_bitmap[ppe_id] = bitmap_zalloc(hnat_priv->foe_etry_num, GFP_KERNEL);
+	if (!hnat_priv->foe_bind_bitmap[ppe_id])
+		return -ENOMEM;	/* freed by hnat_stop() via probe err_out */
+
 	writel(hnat_priv->foe_table_dev[ppe_id], hnat_priv->ppe_base[ppe_id] + PPE_TB_BASE);
 	memset(hnat_priv->foe_table_cpu[ppe_id], 0, foe_table_sz);
 
@@ -1567,6 +1596,8 @@ static void hnat_stop(u32 ppe_id)
 				  hnat_priv->foe_table_cpu[ppe_id],
 				  hnat_priv->foe_table_dev[ppe_id]);
 	hnat_priv->foe_table_cpu[ppe_id] = NULL;
+	bitmap_free(hnat_priv->foe_bind_bitmap[ppe_id]);
+	hnat_priv->foe_bind_bitmap[ppe_id] = NULL;
 	writel(0, hnat_priv->ppe_base[ppe_id] + PPE_TB_BASE);
 
 	if (hnat_priv->data->per_flow_accounting) {
@@ -1694,6 +1725,7 @@ int hnat_warm_init(void)
 			hnat_priv->foe_etry_num * sizeof(struct foe_entry);
 		writel(hnat_priv->foe_table_dev[ppe_id],
 		       hnat_priv->ppe_base[ppe_id] + PPE_TB_BASE);
+		bitmap_zero(hnat_priv->foe_bind_bitmap[ppe_id], hnat_priv->foe_etry_num);
 		memset(hnat_priv->foe_table_cpu[ppe_id], 0, foe_table_sz);
 
 		if (hnat_priv->data->version == MTK_HNAT_V1_1)

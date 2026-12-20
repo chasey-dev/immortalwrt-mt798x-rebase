@@ -128,13 +128,13 @@ Subject: [PATCH] netfilter: nft_flow_offload: add ttl learning flow
  #ifdef CONFIG_NF_CONNTRACK_EVENTS
  	[NF_CT_EXT_ECACHE] = sizeof(struct nf_conntrack_ecache),
  #endif
-@@ -70,6 +72,7 @@ static __always_inline unsigned int tota
+@@ -72,6 +74,7 @@ static __always_inline unsigned int tota
  #endif
- 		+ sizeof(struct nf_conn_seqadj)
- 		+ sizeof(struct nf_conn_acct)
-+		+ sizeof(struct nf_conn_ttl)
+ 		+ NF_CT_EXT_TYPE_SIZE(struct nf_conn_seqadj)
+ 		+ NF_CT_EXT_TYPE_SIZE(struct nf_conn_acct)
++		+ NF_CT_EXT_TYPE_SIZE(struct nf_conn_ttl)
  #ifdef CONFIG_NF_CONNTRACK_EVENTS
- 		+ sizeof(struct nf_conntrack_ecache)
+ 		+ NF_CT_EXT_TYPE_SIZE(struct nf_conntrack_ecache)
  #endif
 --- a/net/netfilter/nf_conntrack_netlink.c
 +++ b/net/netfilter/nf_conntrack_netlink.c

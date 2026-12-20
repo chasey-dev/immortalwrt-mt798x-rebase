@@ -287,7 +287,7 @@ v1: Move openwrt-master files to openwrt-25.12 branch after OpenWrt official
 +};
 --- /dev/null
 +++ b/arch/arm64/boot/dts/mediatek/mt7987-emmc.dtso
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,87 @@
 +// SPDX-License-Identifier: (GPL-2.0 OR MIT)
 +/*
 + * Copyright (C) 2025 MediaTek Inc.
@@ -327,6 +327,7 @@ v1: Move openwrt-master files to openwrt-25.12 branch after OpenWrt official
 +			bus-width = <8>;
 +			max-frequency = <48000000>;
 +			cap-mmc-highspeed;
++			mmc-ddr-3_3v;
 +			vmmc-supply = <&reg_3p3v>;
 +			non-removable;
 +			status = "okay";

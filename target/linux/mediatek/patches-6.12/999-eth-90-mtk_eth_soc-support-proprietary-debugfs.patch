@@ -1,10 +1,12 @@
 ---
-[v17] net: ethernet: mtk_eth_soc: support proprietary debugfs
+[v18] net: ethernet: mtk_eth_soc: support proprietary debugfs
 
 Add comprehensive proprietary debugfs support for MTK Ethernet driver. This
 provides extensive debugging interfaces for register access, statistics,
 configuration inspection, and hardware state monitoring.
 ---
+v18: Fix printf format warning by casting addr to unsigned long long and
+     guard usxgmii debugfs entry with CONFIG_PCS_MTK_USXGMII.
 v17: Change the qdma_queue array at 128 instead of MTK_QDMA_NUM_QUEUES.
 v16: Add a dump of reset events.
 v15: Add QDMA queue bytes count statistics by reading QTX_HEAD and QTX_TAIL
@@ -57,7 +59,7 @@ Subject: [PATCH] net: ethernet: mtk_eth_soc: support proprietary debugfs
  mtk_eth-$(CONFIG_NET_MEDIATEK_SOC_WED) += mtk_wed_debugfs.o
 --- /dev/null
 +++ b/drivers/net/ethernet/mediatek/mtk_eth_dbg.c
-@@ -0,0 +1,2995 @@
+@@ -0,0 +1,3002 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + *   Copyright (C) 2025 MediaTek Inc.
@@ -1408,7 +1410,8 @@ Subject: [PATCH] net: ethernet: mtk_eth_soc: support proprietary debugfs
 +
 +		tx_ring = ring->dma + (i << eth->soc->tx.desc_shift);
 +
-+		seq_printf(m, "%04d (0x%llx): %08x %08x %08x %08x", i, addr,
++		seq_printf(m, "%04d (0x%llx): %08x %08x %08x %08x", i,
++			   (unsigned long long)addr,
 +			   tx_ring->txd1, tx_ring->txd2,
 +			   tx_ring->txd3, tx_ring->txd4);
 +
@@ -1449,7 +1452,8 @@ Subject: [PATCH] net: ethernet: mtk_eth_soc: support proprietary debugfs
 +
 +		hwtx_ring = eth->fq_ring.scratch_ring + (i << eth->soc->tx.desc_shift);
 +
-+		seq_printf(m, "%04d (0x%llx): %08x %08x %08x %08x", i, addr,
++		seq_printf(m, "%04d (0x%llx): %08x %08x %08x %08x", i,
++			   (unsigned long long)addr,
 +			   hwtx_ring->txd1, hwtx_ring->txd2,
 +			   hwtx_ring->txd3, hwtx_ring->txd4);
 +
@@ -1498,7 +1502,8 @@ Subject: [PATCH] net: ethernet: mtk_eth_soc: support proprietary debugfs
 +
 +			rx_ring = ring->dma + (i << eth->soc->rx.desc_shift);
 +
-+			seq_printf(m, "%04d (0x%llx): %08x %08x %08x %08x", i, addr,
++			seq_printf(m, "%04d (0x%llx): %08x %08x %08x %08x", i,
++				   (unsigned long long)addr,
 +				   rx_ring->rxd1, rx_ring->rxd2,
 +				   rx_ring->rxd3, rx_ring->rxd4);
 +
@@ -2632,6 +2637,7 @@ Subject: [PATCH] net: ethernet: mtk_eth_soc: support proprietary debugfs
 +	.release = single_release,
 +};
 +
++#ifdef CONFIG_PCS_MTK_USXGMII
 +static void usxgmii_link_poll_info(void)
 +{
 +	pr_info("Usage: echo [port] [option] > /sys/kernel/debug/mtketh/usxgmii_link_poll\n");
@@ -2735,6 +2741,7 @@ Subject: [PATCH] net: ethernet: mtk_eth_soc: support proprietary debugfs
 +	.write = usxgmii_link_poll_write,
 +	.release = single_release,
 +};
++#endif
 +
 +static int mtk_gdm_ppe_cfg_show(struct seq_file *m, void *v)
 +{
@@ -3032,9 +3039,11 @@ Subject: [PATCH] net: ethernet: mtk_eth_soc: support proprietary debugfs
 +	if (MTK_HAS_CAPS(eth->soc->caps, MTK_SGMII))
 +		debugfs_create_file("sgmii_link_poll", 0444, eth->debugfs->root,
 +				    eth, &mtk_eth_debugfs_sgmii_fops);
++#ifdef CONFIG_PCS_MTK_USXGMII
 +	if (MTK_HAS_CAPS(eth->soc->caps, MTK_USXGMII))
 +		debugfs_create_file("usxgmii_link_poll", 0444, eth->debugfs->root,
 +				    eth, &mtk_eth_debugfs_usxgmii_fops);
++#endif
 +
 +	if (mtk_eth_procfs_init(eth)) {
 +		ret = -ENOMEM;

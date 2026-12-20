@@ -1,26 +1,18 @@
----
-[v2] net: ethernet: mtk_wed: refactor WDMA init to avoid double initialization
-
-Refactor WDMA initialization flow to prevent double initialization
-that can cause resource conflicts.
----
-v2: Added initialization guard.
-v1: Initial WDMA init refactoring.
----
-
-From 38b51269aabf06cdbe2883a2dbf38edc37c65a62 Mon Sep 17 00:00:00 2001
+From a0bfd8d9b7ee4b6906e6e3cc845b9cd06232eae5 Mon Sep 17 00:00:00 2001
 From: Rex Lu <rex.lu@mediatek.com>
 Date: Fri, 12 Dec 2025 16:47:10 +0800
-Subject: [PATCH] refactor wdma init flow to avoid double init
+Subject: [PATCH 16/22] refactor wdma init flow to avoid double init
 
 Signed-off-by: Rex Lu <rex.lu@mediatek.com>
 ---
- drivers/net/ethernet/mediatek/mtk_wed.c | 52 ++++++++++++-------------
- 1 file changed, 24 insertions(+), 28 deletions(-)
+ drivers/net/ethernet/mediatek/mtk_wed.c | 55 +++++++++++--------------
+ 1 file changed, 24 insertions(+), 31 deletions(-)
 
+diff --git a/drivers/net/ethernet/mediatek/mtk_wed.c b/drivers/net/ethernet/mediatek/mtk_wed.c
+index 6457a87..c643609 100644
 --- a/drivers/net/ethernet/mediatek/mtk_wed.c
 +++ b/drivers/net/ethernet/mediatek/mtk_wed.c
-@@ -2197,31 +2197,32 @@ mtk_wed_ring_alloc(struct mtk_wed_device
+@@ -2210,31 +2210,32 @@ mtk_wed_ring_alloc(struct mtk_wed_device *dev, struct mtk_wed_ring *ring,
  }
  
  static int
@@ -71,7 +63,7 @@ Signed-off-by: Rex Lu <rex.lu@mediatek.com>
  
  	return 0;
  }
-@@ -2236,7 +2237,7 @@ mtk_wed_wdma_tx_ring_setup(struct mtk_we
+@@ -2249,7 +2250,7 @@ mtk_wed_wdma_tx_ring_setup(struct mtk_wed_device *dev, int idx, int size,
  		return -EINVAL;
  
  	wdma = &dev->tx_wdma[idx];
@@ -80,18 +72,21 @@ Signed-off-by: Rex Lu <rex.lu@mediatek.com>
  					 dev->hw->soc->wdma_desc_size, true))
  		return -ENOMEM;
  
-@@ -2723,10 +2724,6 @@ mtk_wed_start(struct mtk_wed_device *dev
+@@ -2741,13 +2742,6 @@ mtk_wed_start(struct mtk_wed_device *dev, u32 irq_mask)
  	if (mtk_wed_get_rx_capa(dev) && mtk_wed_rx_buffer_alloc(dev))
  		return;
  
 -	for (i = 0; i < ARRAY_SIZE(dev->rx_wdma); i++)
 -		if (!dev->rx_wdma[i].desc)
--			mtk_wed_wdma_rx_ring_setup(dev, i, 16, false);
+-			if (mtk_wed_wdma_rx_ring_setup(dev, i, 16, false)) {
+-				dev_err(dev->hw->dev, "wdma rx ring %d setup failed\n", i);
+-				return;
+-			}
 -
- 	if (dev->wlan.hw_rro) {
- 		for (i = 0; i < MTK_WED_RX_PAGE_QUEUES; i++) {
- 			u32 addr = MTK_WED_RRO_MSDU_PG_CTRL0(i) +
-@@ -2884,12 +2881,11 @@ mtk_wed_tx_ring_setup(struct mtk_wed_dev
+ 	/*
+ 	 * non-DBDC MT7986 allocates only rx_ring[1] and tx_wdma[1] during setup
+ 	 * but tx_wdma[0] is also needed for WED to function.
+@@ -2915,12 +2909,11 @@ mtk_wed_tx_ring_setup(struct mtk_wed_device *dev, int idx, void __iomem *regs,
  	if (WARN_ON(idx >= ARRAY_SIZE(dev->tx_ring)))
  		return -EINVAL;
  
@@ -106,7 +101,7 @@ Signed-off-by: Rex Lu <rex.lu@mediatek.com>
  		return -ENOMEM;
  
  	ring->reg_base = MTK_WED_RING_TX(idx);
-@@ -2960,8 +2956,8 @@ mtk_wed_rx_ring_setup(struct mtk_wed_dev
+@@ -2991,8 +2984,8 @@ mtk_wed_rx_ring_setup(struct mtk_wed_device *dev, int idx, void __iomem *regs,
  	if (WARN_ON(idx >= ARRAY_SIZE(dev->rx_ring)))
  		return -EINVAL;
  
@@ -117,3 +112,6 @@ Signed-off-by: Rex Lu <rex.lu@mediatek.com>
  		return -ENOMEM;
  
  	if (mtk_wed_wdma_tx_ring_setup(dev, idx, MTK_WED_WDMA_RING_SIZE,
+-- 
+2.45.2
+

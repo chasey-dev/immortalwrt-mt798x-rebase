@@ -1,9 +1,10 @@
 ---
-[v1] net: ethernet: mtk_ppe: dispatch short packets a high priority queue in PPPQ path
+[v2] net: ethernet: mtk_ppe: dispatch short packets a high priority queue in PPPQ path
 
 Without this patch, the performance of ETH to ETH cannot reach line rate
 in an unbalanced PHY rate test for the mt7988.
 ---
+v2: Fix 64-bit division by using div64_u64().
 v1: Dispatch short packets to high priority queue in PPPQ path.
 ---
 
@@ -161,8 +162,8 @@ Signed-off-by: Bo-Cun Chen <bc-bocun.chen@mediatek.com>
 +	if (!packets[dir] || !packets[!dir])
 +		return false;
 +
-+	avg[dir] = bytes[dir] / packets[dir];
-+	avg[!dir] = bytes[!dir] / packets[!dir];
++	avg[dir] = div64_u64(bytes[dir], packets[dir]);
++	avg[!dir] = div64_u64(bytes[!dir], packets[!dir]);
 +
 +	/* TCP ACKs are small packets (<= 64 bytes) compared to data packets */
 +	return (avg[dir] <= 64 && avg[dir] < avg[!dir]);

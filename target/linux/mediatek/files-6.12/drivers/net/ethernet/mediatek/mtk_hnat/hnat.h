@@ -1070,6 +1070,7 @@ struct mtk_hnat {
 	void __iomem *ppe_base[MAX_PPE_NUM];
 	struct foe_entry *foe_table_cpu[MAX_PPE_NUM];
 	dma_addr_t foe_table_dev[MAX_PPE_NUM];
+	unsigned long *foe_bind_bitmap[MAX_PPE_NUM];
 	u8 enable;
 	u8 enable1;
 	struct dentry *root;
@@ -1585,6 +1586,7 @@ int entry_delete_by_mac(u8 *mac);
 int entry_delete_by_ip(bool is_ipv4, void *addr);
 int entry_delete(u32 ppe_id, int index);
 void __entry_delete(struct foe_entry *entry);
+void foe_bind_bitmap_set(struct foe_entry *entry);
 int entry_mac_cmp(struct foe_entry *entry, u8 *mac, enum entry_cmp_flags flags);
 int entry_ip_cmp(struct foe_entry *entry, bool is_ipv4, void *addr, enum entry_cmp_flags flags);
 bool pppoe_br_rule_exist(const struct pppoe_br_rule *rule);

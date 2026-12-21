@@ -26,6 +26,9 @@ PKG_KCONFIG:= \
 
 PKG_CONFIG_DEPENDS := \
 	CONFIG_MTK_HWIFI_FW_HDR_SUPPORT \
+	CONFIG_MTK_HWIFI_MT7990_FIRMWARE_VERSION \
+	CONFIG_MTK_HWIFI_MT7992_FIRMWARE_VERSION \
+	CONFIG_MTK_HWIFI_MT7993_FIRMWARE_VERSION \
 	CONFIG_MTK_WIFI7_2ADIE_TRIBAND \
 	CONFIG_MTK_WIFI7_ADIE_TYPE \
 	CONFIG_MTK_WIFI7_CCN34_SPLIT_MAC_SUPPORT \
@@ -431,11 +434,95 @@ define collect_module_symvers
 	mv $(PKG_BUILD_DIR)/wlan_hwifi/Module.symvers $(PKG_SYMVERS_DIR)/$(PKG_NAME).symvers
 endef
 
-STAMP_BUILT_DEPENDS += $(PKG_SYMVERS_DIR)/$(WIFI_DRIVER_NAME).symvers
+MT7990_FW_VERSION := $(call qstrip,$(CONFIG_MTK_HWIFI_MT7990_FIRMWARE_VERSION))
+MT7992_FW_VERSION := $(call qstrip,$(CONFIG_MTK_HWIFI_MT7992_FIRMWARE_VERSION))
+MT7993_FW_VERSION := $(call qstrip,$(CONFIG_MTK_HWIFI_MT7993_FIRMWARE_VERSION))
+
+ifneq ($(MT7990_FW_VERSION),)
+  ifeq ($(CONFIG_MTK_WIFI7_2ADIE_TRIBAND),y)
+    MT7990_FW_DIR := ./files/firmware/mt7990/233/$(MT7990_FW_VERSION)
+    MT7990_FW_SUBDIR := 2adie_triband/
+  else
+    MT7990_FW_DIR := ./files/firmware/mt7990/normal/$(MT7990_FW_VERSION)
+  endif
+  MT7990_FW := \
+	$(MT7990_FW_DIR)/WIFI_MT7990_PATCH_MCU_1_1_hdr.bin \
+	$(MT7990_FW_DIR)/WIFI_MT7990_WACPU_RAM_CODE_1_1.bin \
+	$(MT7990_FW_DIR)/WIFI_RAM_CODE_MT7990_1_1.bin \
+	$(MT7990_FW_DIR)/WIFI_RAM_CODE_MT7990_1_1_TESTMODE.bin
+  MT7990_PHY_FW := $(MT7990_FW_DIR)/WIFI_MT7990_PHY_RAM_CODE_1_1.bin
+endif
+
+ifneq ($(MT7992_FW_VERSION),)
+  MT7992_SKU := $(call qstrip,$(CONFIG_MTK_WIFI7_SKU_TYPE))
+  MT7992_FW_DIR := ./files/firmware/mt7992/$(MT7992_SKU)/$(MT7992_FW_VERSION)
+  MT7992_FW := \
+	$(MT7992_FW_DIR)/WIFI_MT7992_PATCH_MCU_1_1_hdr.bin \
+	$(MT7992_FW_DIR)/WIFI_MT7992_WACPU_RAM_CODE_1_1.bin \
+	$(MT7992_FW_DIR)/WIFI_RAM_CODE_MT7992_1_1.bin \
+	$(MT7992_FW_DIR)/WIFI_RAM_CODE_MT7992_1_1_TESTMODE.bin
+  MT7992_PHY_FW := $(MT7992_FW_DIR)/WIFI_MT7992_PHY_RAM_CODE_1_1.bin
+endif
+
+ifneq ($(MT7993_FW_VERSION),)
+  MT7993_FW_DIR := ./files/firmware/mt7993/$(MT7993_FW_VERSION)
+  MT7993_FW := \
+	$(MT7993_FW_DIR)/WIFI_MT7993_PATCH_MCU_1_1_hdr.bin \
+	$(MT7993_FW_DIR)/WIFI_RAM_CODE_MT7993_1_1.bin \
+	$(MT7993_FW_DIR)/WIFI_RAM_CODE_MT7993_1_1_TESTMODE.bin
+endif
+
+STAMP_BUILT_DEPENDS += \
+	$(PKG_SYMVERS_DIR)/$(WIFI_DRIVER_NAME).symvers \
+	$(MT7990_FW) $(MT7990_PHY_FW) \
+	$(MT7992_FW) $(MT7992_PHY_FW) \
+	$(MT7993_FW)
+
+FW_STAGE := $(PKG_BUILD_DIR)/firmware-staging
+
+# bin2h looks for both EEPROM and firmware files under TOP_BIN_DIR.
+define Build/StageFirmware
+	rm -rf $(FW_STAGE)
+	$(INSTALL_DIR) $(FW_STAGE)/bin
+	$(CP) $(PKG_BUILD_DIR)/bin/$(1) $(FW_STAGE)/bin/
+ifeq ($(1):$(MT7992_SKU),mt7992:BE5040)
+	$(foreach file,$(2), \
+		$(INSTALL_DATA) $(file) \
+			$(FW_STAGE)/bin/mt7992/rebb/$(subst 1_1,2_1,$(notdir $(file))) || exit 1;)
+else
+	$(INSTALL_DATA) $(2) $(FW_STAGE)/bin/$(1)/rebb/$(3)
+endif
+endef
+
+define Build/FirmwareHeaders
+	$(if $(2),$(call Build/StageFirmware,$(1),$(2),$(3)))
+	TOP_DIR="$(PKG_BUILD_DIR)/mt_wifi" \
+	TOP_BIN_DIR="$(if $(2),$(FW_STAGE),$(PKG_BUILD_DIR))" \
+	CHIPSET=$(1) \
+	MT7990_2ADIE_TRIBAND=$(CONFIG_MTK_WIFI7_2ADIE_TRIBAND) \
+	SKU=$(CONFIG_MTK_WIFI7_SKU_TYPE) \
+	WIFI_MODE=AP \
+	FW_LOG_TYPE=$(CONFIG_MTK_WIFI7_FW_LOG_TYPE) \
+	$(if $(CONFIG_MTK_WIFI7_CCN34_SPLIT_MAC_SUPPORT),PROJECT=CCN34) \
+	$(PKG_BUILD_DIR)/mt_wifi/tools/bin2h
+endef
 
 define Build/Compile
+# Hide the libc strlcpy declaration from bin2h.
+ifeq ($(CONFIG_MTK_HWIFI_FW_HDR_SUPPORT),y)
+	$(HOSTCC) $(HOST_CFLAGS) -D_POSIX_C_SOURCE=200809L \
+		-o $(PKG_BUILD_DIR)/mt_wifi/tools/bin2h \
+		$(PKG_BUILD_DIR)/mt_wifi/tools/bin2h.c $(HOST_LDFLAGS)
+ifeq ($(CONFIG_MTK_HWIFI_MT7990),y)
 	$(Build/Compile/mt7990)
+endif
+ifeq ($(CONFIG_MTK_HWIFI_MT7992),y)
 	$(Build/Compile/mt7992)
+endif
+ifeq ($(CONFIG_MTK_HWIFI_MT7993),y)
+	$(call Build/FirmwareHeaders,mt7993,$(MT7993_FW))
+endif
+endif
 	+$(MAKE) $(PKG_JOBS) -C "$(LINUX_DIR)" V=1 \
 		CROSS_COMPILE="$(TARGET_CROSS)" \
 		ARCH="$(LINUX_KARCH)" \
@@ -478,7 +565,9 @@ endif
 endif
 
 ifeq ($(CONFIG_MTK_HWIFI_MT7990),y)
-ifeq ($(CONFIG_MTK_WIFI7_CCN34_SPLIT_MAC_SUPPORT),y)
+ifneq ($(MT7990_FW),)
+	$(INSTALL_DATA) $(MT7990_FW) $(MT7990_PHY_FW) $(1)/lib/firmware/
+else ifeq ($(CONFIG_MTK_WIFI7_CCN34_SPLIT_MAC_SUPPORT),y)
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/bin/mt7990/rebb/ccn34/WIFI_MT7990_WACPU_RAM_CODE_1_1.bin $(1)/lib/firmware/WIFI_MT7990_WACPU_RAM_CODE_1_1.bin
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/bin/mt7990/rebb/ccn34/WIFI_RAM_CODE_MT7990_1_1.bin $(1)/lib/firmware/WIFI_RAM_CODE_MT7990_1_1.bin
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/bin/mt7990/rebb/ccn34/WIFI_MT7990_PATCH_MCU_1_1_hdr.bin $(1)/lib/firmware/WIFI_MT7990_PATCH_MCU_1_1_hdr.bin
@@ -520,6 +609,9 @@ endif
 endif
 
 ifeq ($(CONFIG_MTK_HWIFI_MT7992),y)
+ifneq ($(MT7992_FW),)
+	$(INSTALL_DATA) $(MT7992_FW) $(MT7992_PHY_FW) $(1)/lib/firmware/
+else
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/bin/mt7992/rebb/WIFI_MT7992_WACPU_RAM_CODE_1_1.bin $(1)/lib/firmware/WIFI_MT7992_WACPU_RAM_CODE_1_1.bin
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/bin/mt7992/rebb/WIFI_MT7992_PHY_RAM_CODE_1_1.bin $(1)/lib/firmware/WIFI_MT7992_PHY_RAM_CODE_1_1.bin
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/bin/mt7992/rebb/WIFI_MT7992_PATCH_MCU_1_1_hdr.bin $(1)/lib/firmware/WIFI_MT7992_PATCH_MCU_1_1_hdr.bin
@@ -604,8 +696,12 @@ endif
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/bin/mt7992/rebb/WIFI_RAM_CODE_MT7992_6_1_TESTMODE.bin $(1)/lib/firmware/WIFI_RAM_CODE_MT7992_6_1_TESTMODE.bin
 endif
 endif
+endif
 
 ifeq ($(CONFIG_MTK_HWIFI_MT7993),y)
+ifneq ($(MT7993_FW),)
+	$(INSTALL_DATA) $(MT7993_FW) $(1)/lib/firmware/
+else
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/bin/mt7993/rebb/WIFI_MT7993_PATCH_MCU_1_1_hdr.bin $(1)/lib/firmware/WIFI_MT7993_PATCH_MCU_1_1_hdr.bin
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/bin/mt7993/rebb/WIFI_RAM_CODE_MT7993_1_1.bin $(1)/lib/firmware/WIFI_RAM_CODE_MT7993_1_1.bin
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/bin/mt7993/rebb/WIFI_RAM_CODE_MT7993_1_1_TESTMODE.bin $(1)/lib/firmware/WIFI_RAM_CODE_MT7993_1_1_TESTMODE.bin
@@ -617,6 +713,7 @@ ifeq ($(CONFIG_MTK_WIFI7_FW_CASAN_SUPPORT),y)
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/bin/mt7993/rebb/WIFI_RAM_CODE_MT7993_1_1_casan.bin $(1)/lib/firmware/WIFI_RAM_CODE_MT7993_1_1.bin
 endif
 endif
+endif
 
 ifeq ($(CONFIG_MTK_HWIFI_BLACKHAWK_A0),y)
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/bin/blackhawk/rebb/WIFI_UNI_CODE_BLACKHAWK_A0.bin $(1)/lib/firmware/WIFI_UNI_CODE_BLACKHAWK_A0.bin
@@ -625,20 +722,7 @@ endif
 endef
 
 define Build/Compile/mt7992
-#Copy Kite FW header for differnet SKUs
-ifeq ($(CONFIG_MTK_HWIFI_FW_HDR_SUPPORT),y)
-ifeq ($(CONFIG_MTK_WIFI7_CHIP_MT7992),y)
-	$(HOSTCC) $(HOST_CFLAGS) -D_POSIX_C_SOURCE=200809L \
-		-o $(PKG_BUILD_DIR)/mt_wifi/tools/bin2h \
-		$(PKG_BUILD_DIR)/mt_wifi/tools/bin2h.c $(HOST_LDFLAGS)
-	TOP_DIR="$(PKG_BUILD_DIR)/mt_wifi" \
-	TOP_BIN_DIR="$(PKG_BUILD_DIR)" \
-	CHIPSET=mt7992 \
-	SKU=$(CONFIG_MTK_WIFI7_SKU_TYPE) \
-	WIFI_MODE=AP \
-	FW_LOG_TYPE=$(CONFIG_MTK_WIFI7_FW_LOG_TYPE) \
-	$(if $(filter y,$(CONFIG_MTK_WIFI7_CCN34_SPLIT_MAC_SUPPORT)),PROJECT=CCN34,) \
-	$(PKG_BUILD_DIR)/mt_wifi/tools/bin2h
+	$(call Build/FirmwareHeaders,mt7992,$(MT7992_FW))
 ifeq ($(CONFIG_MTK_WIFI7_SKU_TYPE),"BE7200")
 	cp -rf $(PKG_BUILD_DIR)/mt_wifi/include/hw_ctrl/mcu_hdr/WIFI_MT7992_PATCH_MCU_1_1_hdr_.h $(PKG_BUILD_DIR)/mt_wifi/include/hw_ctrl/mcu_hdr/WIFI_MT7992_PATCH_MCU_1_1_hdr.h
 ifeq ($(CONFIG_MTK_WIFI7_FW_LOG_TYPE),"idx_log")
@@ -730,14 +814,10 @@ endif
 		$(PKG_BUILD_DIR)/mt_wifi/include/hw_ctrl/mcu_hdr/WIFI_MT7992_WACPU_RAM_CODE_6_1_.h \
 		$(PKG_BUILD_DIR)/mt_wifi/include/hw_ctrl/mcu_hdr/WIFI_MT7992_WACPU_RAM_CODE_1_1_sdb.h > $(PKG_BUILD_DIR)/mt_wifi/include/hw_ctrl/mcu_hdr/WIFI_MT7992_WACPU_RAM_CODE_1_1.h
 endif
-endif
-endif
 endef
 
 define Build/Compile/mt7990
-#Copy Eagle FW header for differnet SKUs
-ifeq ($(CONFIG_MTK_HWIFI_FW_HDR_SUPPORT),y)
-ifeq ($(CONFIG_MTK_HWIFI_MT7990),y)
+	$(call Build/FirmwareHeaders,mt7990,$(MT7990_FW),$(MT7990_FW_SUBDIR))
 ifeq ($(CONFIG_MTK_WIFI7_2ADIE_TRIBAND),y)
 	cp -rf $(PKG_BUILD_DIR)/mt_wifi/include/hw_ctrl/mcu_hdr/WIFI_MT7990_PATCH_MCU_1_1_hdr_2adie.h $(PKG_BUILD_DIR)/mt_wifi/include/hw_ctrl/mcu_hdr/WIFI_MT7990_PATCH_MCU_1_1_hdr.h
 	cp -rf $(PKG_BUILD_DIR)/mt_wifi/include/hw_ctrl/mcu_hdr/WIFI_MT7990_WACPU_RAM_CODE_1_1_2adie.h $(PKG_BUILD_DIR)/mt_wifi/include/hw_ctrl/mcu_hdr/WIFI_MT7990_WACPU_RAM_CODE_1_1.h
@@ -748,8 +828,6 @@ else
 	cp -rf $(PKG_BUILD_DIR)/mt_wifi/include/hw_ctrl/mcu_hdr/WIFI_MT7990_WACPU_RAM_CODE_1_1_.h $(PKG_BUILD_DIR)/mt_wifi/include/hw_ctrl/mcu_hdr/WIFI_MT7990_WACPU_RAM_CODE_1_1.h
 	cp -rf $(PKG_BUILD_DIR)/mt_wifi/include/hw_ctrl/mcu_hdr/WIFI_RAM_CODE_MT7990_1_1_.h $(PKG_BUILD_DIR)/mt_wifi/include/hw_ctrl/mcu_hdr/WIFI_RAM_CODE_MT7990_1_1.h
 	cp -rf $(PKG_BUILD_DIR)/mt_wifi/include/hw_ctrl/mcu_hdr/WIFI_RAM_CODE_MT7990_1_1_TESTMODE_.h $(PKG_BUILD_DIR)/mt_wifi/include/hw_ctrl/mcu_hdr/WIFI_RAM_CODE_MT7990_1_1_TESTMODE.h
-endif
-endif
 endif
 endef
 

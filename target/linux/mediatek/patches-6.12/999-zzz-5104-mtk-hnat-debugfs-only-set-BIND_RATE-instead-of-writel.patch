@@ -1,6 +1,6 @@
 --- a/drivers/net/ethernet/mediatek/mtk_hnat/hnat_debugfs.c
 +++ b/drivers/net/ethernet/mediatek/mtk_hnat/hnat_debugfs.c
-@@ -929,11 +929,19 @@ static int binding_threshold(int thresho
+@@ -932,11 +932,19 @@ static int binding_threshold(int thresho
  {
  	int i;
  

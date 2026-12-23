@@ -6,12 +6,13 @@ This repository is worked on ImmortalWrt with MTK OpenWrt Feeds patches imported
 
 ## Commit Cutoff Revisions
 
-### ImmortalWrt: [7e9c221](https://github.com/immortalwrt/immortalwrt/commit/7e9c221aed5a738a24d2665dc80184a84c9ec595)
+### ImmortalWrt: [8ad73ba](https://github.com/immortalwrt/immortalwrt/commit/8ad73ba681cad9344e94cd4ca2093d681fe28471)
 
 ```
-Merge Official Source
+projectsmirrors: drop dead kernel mirror
 
 Signed-off-by: Tianling Shen <cnsztl@immortalwrt.org>
+(cherry picked from commit 6e4641e185d08dc48298c32157fbcb12aa831d08)
 ```
 
 ### MTK OpenWrt Feeds: [fed7034](https://github.com/mediatek/mtk-openwrt-feeds/commit/fed7034f0330ac62f9777396f0dd14e4bbca7ce8)

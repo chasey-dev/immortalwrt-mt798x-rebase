@@ -200,7 +200,7 @@ endchoice
 choice
 	prompt "MT7981 custom WACPU firmware"
 	depends on MTK_CHIP_MT7981
-	default MTK_MT_WIFI_MT7981_20260601
+	default MTK_MT_WIFI_MT7981_20261117
 
 	config MTK_MT_WIFI_MT7981_DEFAULT_FIRMWARE
 	bool "default firmware"

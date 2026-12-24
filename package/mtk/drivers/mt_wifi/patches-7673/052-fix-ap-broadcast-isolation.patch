@@ -1,0 +1,25 @@
+From: chasey-dev <ellenyoung0912@gmail.com>
+Subject: [PATCH] mtk: mt_wifi: honor client isolation for group frames
+
+ap_rx_pkt_foward() checks client isolation for unicast traffic but
+can still forward broadcast and multicast frames to other stations
+in the same BSS.
+
+Skip the wireless copy when client isolation is enabled and keep
+delivery to the local bridge.
+
+Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
+---
+--- a/mt_wifi/embedded/ap/ap_data.c
++++ b/mt_wifi/embedded/ap/ap_data.c
+@@ -4047,8 +4047,8 @@ INT ap_rx_pkt_foward(RTMP_ADAPTER *pAd,
+ 			|| (pAd->P2pCfg.bSigmaEnabled == TRUE)
+ #endif /* P2P_SUPPORT */
+ 		   ) {
+-			/* forward the M/Bcast packet back to air if connected STA > 1 */
+-			to_air = TRUE;
++			/* Keep group traffic on the bridge for isolated stations. */
++			to_air = !pMbss->IsolateInterStaTraffic;
+ 		}
+ 	} else {
+ 		/* if destinated STA is a associated wireless STA */

@@ -1,0 +1,240 @@
+From: chasey-dev <ellenyoung0912@gmail.com>
+Subject: [PATCH] mtk: mt_wifi: use the kernel RNG for key material
+
+RandomByte() and both big integer implementations use an LFSR seeded
+from uptime. GenRandom() derives nonces and group key material from
+a MAC address, uptime and a PRF with an all-zero key.
+
+Use get_random_u8() for single bytes and get_random_bytes() for each
+big integer candidate and the 32-byte GenRandom() output. Leave the
+bit constraints and range checks to the existing callers.
+
+Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
+---
+--- a/mt_wifi/embedded/common/mlme.c
++++ b/mt_wifi/embedded/common/mlme.c
+@@ -26,6 +26,7 @@
+ 
+ #include "rt_config.h"
+ #include <linux/stdarg.h>
++#include <linux/random.h>
+ #ifdef DOT11R_FT_SUPPORT
+ #include "ft.h"
+ #endif /* DOT11R_FT_SUPPORT */
+@@ -6823,27 +6824,7 @@ VOID Drop(RTMP_ADAPTER *pAd, MLME_QUEUE_
+  */
+ UCHAR RandomByte(RTMP_ADAPTER *pAd)
+ {
+-	ULONG i;
+-	UCHAR R, Result;
+-
+-	R = 0;
+-
+-	if (pAd->Mlme.ShiftReg == 0)
+-		NdisGetSystemUpTime((ULONG *)&pAd->Mlme.ShiftReg);
+-
+-	for (i = 0; i < 8; i++) {
+-		if (pAd->Mlme.ShiftReg & 0x00000001) {
+-			pAd->Mlme.ShiftReg = ((pAd->Mlme.ShiftReg ^ LFSR_MASK) >> 1) | 0x80000000;
+-			Result = 1;
+-		} else {
+-			pAd->Mlme.ShiftReg = pAd->Mlme.ShiftReg >> 1;
+-			Result = 0;
+-		}
+-
+-		R = (R << 1) | Result;
+-	}
+-
+-	return R;
++	return get_random_u8();
+ }
+ 
+ 
+--- a/mt_wifi/embedded/security/cmm_wpa.c
++++ b/mt_wifi/embedded/security/cmm_wpa.c
+@@ -26,6 +26,7 @@
+ 	Paul Lin	03-11-28		Modify for supplicant
+ */
+ #include "rt_config.h"
++#include <linux/random.h>
+ 
+ /* --------------------EddySEC Start---------------- */
+ 
+@@ -1228,16 +1229,16 @@ VOID HKDF_expand_sha512(IN UCHAR *secret
+ 	========================================================================
+ 
+ 	Routine Description:
+-		Generate random number by software.
++		Generate random bytes for nonces and group key material.
+ 
+ 	Arguments:
+ 		pAd		-	pointer to our pAdapter context
+ 		macAddr	-	pointer to local MAC address
++		random	-	32-byte output buffer
+ 
+ 	Return Value:
+ 
+-	Note:
+-		802.1ii-2004  Annex H.5
++		None
+ 
+ 	========================================================================
+ */
+@@ -1246,35 +1247,7 @@ VOID	GenRandom(
+ 	IN	UCHAR			*macAddr,
+ 	OUT	UCHAR			*random)
+ {
+-	INT		i, curr;
+-	UCHAR	local[80], KeyCounter[32];
+-	UCHAR	result[80];
+-	ULONG	CurrentTime;
+-	UCHAR	prefix[] = {'I', 'n', 'i', 't', ' ', 'C', 'o', 'u', 'n', 't', 'e', 'r'};
+-	/* Zero the related information*/
+-	NdisZeroMemory(result, 80);
+-	NdisZeroMemory(local, 80);
+-	NdisZeroMemory(KeyCounter, 32);
+-
+-	for	(i = 0;	i <	32;	i++) {
+-		/* copy the local MAC address*/
+-		COPY_MAC_ADDR(local, macAddr);
+-		curr =	MAC_ADDR_LEN;
+-		/* concatenate the current time*/
+-		NdisGetSystemUpTime(&CurrentTime);
+-		NdisMoveMemory(&local[curr],  &CurrentTime,	sizeof(CurrentTime));
+-		curr +=	sizeof(CurrentTime);
+-		/* concatenate the last result*/
+-		NdisMoveMemory(&local[curr],  result, 32);
+-		curr +=	32;
+-		/* concatenate a variable */
+-		NdisMoveMemory(&local[curr],  &i,  2);
+-		curr +=	2;
+-		/* calculate the result*/
+-		PRF(KeyCounter, 32, prefix, 12, local, curr, result, 32);
+-	}
+-
+-	NdisMoveMemory(random, result,	32);
++	get_random_bytes(random, 32);
+ }
+ 
+ 
+--- a/mt_wifi/embedded/security/bn_lib.c
++++ b/mt_wifi/embedded/security/bn_lib.c
+@@ -112,6 +112,7 @@
+ #ifdef DOT11_SAE_OPENSSL_BN
+ 
+ #include "security/bn.h"
++#include <linux/random.h>
+ 
+ static BIGNUM *BN_mod_inverse_no_branch(BIGNUM *in,
+ 						const BIGNUM *a, const BIGNUM *n,
+@@ -6370,36 +6371,10 @@ end:
+ 		return ret;
+ }
+ 
+-static UCHAR randombyte(void)
+-{
+-	ULONG i;
+-	UCHAR R, Result;
+-	static ULONG ShiftReg;
+-	R = 0;
+-
+-	if (ShiftReg == 0)
+-		NdisGetSystemUpTime((ULONG *)&ShiftReg);
+-
+-	for (i = 0; i < 8; i++) {
+-		if (ShiftReg & 0x00000001) {
+-			ShiftReg = ((ShiftReg ^ LFSR_MASK) >> 1) | 0x80000000;
+-			Result = 1;
+-		} else {
+-			ShiftReg = ShiftReg >> 1;
+-			Result = 0;
+-		}
+-
+-		R = (R << 1) | Result;
+-	}
+-
+-	return R;
+-}
+-
+ static int bnrand(int pseudorand, BIGNUM *rnd, int bits, int top, int bottom)
+ {
+ 	unsigned char *buf = NULL;
+ 	int ret = 0, bit, bytes, mask;
+-	UINT32 i;
+ 
+ 	if (bits == 0) {
+ 		if (top != BN_RAND_TOP_ANY || bottom != BN_RAND_BOTTOM_ANY)
+@@ -6424,8 +6399,7 @@ static int bnrand(int pseudorand, BIGNUM
+ 
+ 	/* make a random number and set the top and bottom bits */
+ 
+-	for (i = 0; i < bytes; i++)
+-		buf[i] = randombyte();
++	get_random_bytes(buf, bytes);
+ 
+ 	if (pseudorand == 2) {
+ 		/*
+@@ -6435,7 +6409,7 @@ static int bnrand(int pseudorand, BIGNUM
+ 		unsigned char c;
+ 
+ 		for (i = 0; i < bytes; i++) {
+-			c = randombyte();
++			c = get_random_u8();
+ 
+ 			if (c >= 128 && i > 0)
+ 				buf[i] = buf[i - 1];
+--- a/mt_wifi/embedded/security/crypt_biginteger.c
++++ b/mt_wifi/embedded/security/crypt_biginteger.c
+@@ -15,6 +15,7 @@
+ #include "security/crypt_biginteger.h"
+ #include "rt_config.h"
+ #include <linux/time.h>
++#include <linux/random.h>
+ 
+ 
+ 
+@@ -292,34 +293,9 @@ VOID BigInteger_Print (
+ 	DEBUGPRINT("\n\n");
+ }
+ 
+-static UCHAR randombyte(void)
+-{
+-	ULONG i;
+-	UCHAR R = 0, Result;
+-	static ULONG ShiftReg;
+-
+-	if (ShiftReg == 0)
+-		NdisGetSystemUpTime((ULONG *)&ShiftReg);
+-
+-	for (i = 0; i < 8; i++) {
+-		if (ShiftReg & 0x00000001) {
+-			ShiftReg = ((ShiftReg ^ LFSR_MASK) >> 1) | 0x80000000;
+-			Result = 1;
+-		} else {
+-			ShiftReg = ShiftReg >> 1;
+-			Result = 0;
+-		}
+-
+-		R = (R << 1) | Result;
+-	}
+-
+-	return R;
+-}
+-
+ INT BigInteger_rand_range(IN BIG_INTEGER * range, INOUT BIG_INTEGER * r)
+ {
+ 	UINT8 *rand = NULL;
+-	UINT32 i;
+ 	UINT32 iter = 0;
+ 	UINT32 range_len = 0;
+ 	BIG_INTEGER *rand_bi = NULL;
+@@ -335,8 +311,7 @@ INT BigInteger_rand_range(IN BIG_INTEGER
+ 	}
+ 
+ 	for (iter = 0; iter < 100; iter++) {
+-		for (i = 0; i < range_len; i++)
+-			rand[i] = randombyte();
++		get_random_bytes(rand, range_len);
+ 
+ 		hex_dump_with_lvl("rand:", (char *)rand, range_len, DBG_LVL_DEBUG);
+ 		BigInteger_Bin2BI(rand, range_len, &rand_bi);

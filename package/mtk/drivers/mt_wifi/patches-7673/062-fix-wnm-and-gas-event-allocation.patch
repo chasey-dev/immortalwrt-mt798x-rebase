@@ -1,0 +1,155 @@
+From: chasey-dev <ellenyoung0912@gmail.com>
+Subject: [PATCH] mtk: mt_wifi: check WNM and GAS event buffer sizes
+
+WNM and GAS event builders add a header to a variable payload.
+The resulting size can wrap when stored in the 16-bit buffer length.
+Check the inputs and available space before allocating the buffer
+and handle allocation failure before filling it.
+
+The input, size and allocation checks for BTM queries, WNM
+notifications, ANQP requests and location elements are based on
+a patch from hanwckf.
+
+Extend the checks to BTM requests and confirmations. BTM queries
+and confirmations wrapped in struct wnm_event also have a one-byte
+body length. Check that field and the one-byte location data length
+separately.
+
+Link: https://github.com/hanwckf/immortalwrt-mt798x/commit/07a9d298f2bba66b1e274bf4b8b1949d920ad8d1
+Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
+---
+--- a/mt_wifi/embedded/common/gas.c
++++ b/mt_wifi/embedded/common/gas.c
+@@ -107,8 +107,15 @@ void wext_send_locationIE_to_daemon_even
+ 	u16 buflen = 0;
+ 	char *buf;
+ 
++	if (!net_dev || !location_buf)
++		return;
++	if (location_buf_len > 0xff)
++		return;
++
+ 	buflen = sizeof(*query_data) + location_buf_len;
+ 	os_alloc_mem(NULL, (UCHAR **)&buf, buflen);
++	if (!buf)
++		return;
+ 	NdisZeroMemory(buf, buflen);
+ 	query_data = (struct location_IE *)buf;
+ 	/* query_data->ifindex = RtmpOsGetNetIfIndex(net_dev); */
+@@ -138,8 +145,15 @@ void wext_send_anqp_req_event(PNET_DEV n
+ 	UINT16 buflen = 0;
+ 	char *buf;
+ 
++	if (!net_dev || !peer_mac_addr || !anqp_req)
++		return;
++	if (anqp_req_len > 0xffff - sizeof(*req_data))
++		return;
++
+ 	buflen = sizeof(*req_data) + anqp_req_len;
+ 	os_alloc_mem(NULL, (UCHAR **)&buf, buflen);
++	if (!buf)
++		return;
+ 	NdisZeroMemory(buf, buflen);
+ 	req_data = (struct anqp_req_data *)buf;
+ 	req_data->ifindex = RtmpOsGetNetIfIndex(net_dev);
+--- a/mt_wifi/embedded/common/wnm.c
++++ b/mt_wifi/embedded/common/wnm.c
+@@ -52,8 +52,15 @@ void wext_send_btm_query_event_newapi(PN
+ 	UINT16 buflen = 0;
+ 	char *buf;
+ 
++	if (!net_dev || !peer_mac_addr || !btm_query)
++		return;
++	if (btm_query_len > 0xff - sizeof(*query_data))
++		return;
++
+ 	buflen = sizeof(struct wnm_event) + sizeof(struct btm_query_data) + btm_query_len;
+ 	os_alloc_mem(NULL, (UCHAR **)&buf, buflen);
++	if (!buf)
++		return;
+ 	NdisZeroMemory(buf, buflen);
+ 
+ 	event_data = (struct wnm_event *)buf;
+@@ -83,8 +90,16 @@ void wext_send_btm_query_event(PNET_DEV
+ 	struct btm_query_data *query_data;
+ 	UINT16 buflen = 0;
+ 	char *buf;
++
++	if (!net_dev || !peer_mac_addr || !btm_query)
++		return;
++	if (btm_query_len > 0xffff - sizeof(*query_data))
++		return;
++
+ 	buflen = sizeof(*query_data) + btm_query_len;
+ 	os_alloc_mem(NULL, (UCHAR **)&buf, buflen);
++	if (!buf)
++		return;
+ 	NdisZeroMemory(buf, buflen);
+ 	query_data = (struct btm_query_data *)buf;
+ 	query_data->ifindex = RtmpOsGetNetIfIndex(net_dev);
+@@ -128,8 +143,15 @@ void SendWNMNotifyEvent(PNET_DEV net_dev
+ 	UINT16 buflen = 0;
+ 	char *buf;
+ 
++	if (!net_dev || !peer_mac_addr || !wnm_req)
++		return;
++	if (wnm_req_len > 0xffff - sizeof(*req_data))
++		return;
++
+ 	buflen = sizeof(*req_data) + wnm_req_len;
+ 	os_alloc_mem(NULL, (UCHAR **)&buf, buflen);
++	if (!buf)
++		return;
+ 	NdisZeroMemory(buf, buflen);
+ 	req_data = (struct wnm_notify_req_data *)buf;
+ 	req_data->ifindex = RtmpOsGetNetIfIndex(net_dev);
+@@ -152,9 +174,15 @@ void wext_send_btm_cfm_event_newapi(PNET
+ 	UINT16 buflen = 0;
+ 	char *buf;
+ 
++	if (!net_dev || !peer_mac_addr || !btm_rsp)
++		return;
++	if (btm_rsp_len > 0xff - sizeof(*rsp_data))
++		return;
+ 
+ 	buflen = sizeof(struct wnm_event) + sizeof(*rsp_data) + btm_rsp_len;
+ 	os_alloc_mem(NULL, (UCHAR **)&buf, buflen);
++	if (!buf)
++		return;
+ 	NdisZeroMemory(buf, buflen);
+ 
+ 	event_data = (struct wnm_event *)buf;
+@@ -181,8 +209,16 @@ void wext_send_btm_cfm_event(PNET_DEV ne
+ 	struct btm_rsp_data *rsp_data;
+ 	UINT16 buflen = 0;
+ 	char *buf;
++
++	if (!net_dev || !peer_mac_addr || !btm_rsp)
++		return;
++	if (btm_rsp_len > 0xffff - sizeof(*rsp_data))
++		return;
++
+ 	buflen = sizeof(*rsp_data) + btm_rsp_len;
+ 	os_alloc_mem(NULL, (UCHAR **)&buf, buflen);
++	if (!buf)
++		return;
+ 	NdisZeroMemory(buf, buflen);
+ 	rsp_data = (struct btm_rsp_data *)buf;
+ 	rsp_data->ifindex = RtmpOsGetNetIfIndex(net_dev);
+@@ -224,8 +260,16 @@ void wext_send_btm_req_event(PNET_DEV ne
+ 	struct btm_req_data *req_data;
+ 	UINT16 buflen = 0;
+ 	char *buf;
++
++	if (!net_dev || !peer_mac_addr || !btm_req)
++		return;
++	if (btm_req_len > 0xffff - sizeof(*req_data))
++		return;
++
+ 	buflen = sizeof(*req_data) + btm_req_len;
+ 	os_alloc_mem(NULL, (UCHAR **)&buf, buflen);
++	if (!buf)
++		return;
+ 	NdisZeroMemory(buf, buflen);
+ 	req_data = (struct btm_req_data *)buf;
+ 	req_data->ifindex = RtmpOsGetNetIfIndex(net_dev);

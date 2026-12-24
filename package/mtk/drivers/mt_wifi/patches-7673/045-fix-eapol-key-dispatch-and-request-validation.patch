@@ -1,0 +1,313 @@
+From: chasey-dev <ellenyoung0912@gmail.com>
+Subject: [PATCH] mtk: mt_wifi: check EAPOL-Key roles and authenticate requests
+
+An AP or group owner can dispatch a frame with the Key Ack bit set
+to a supplicant handler. Client requests can also reach the rekey
+and MIC failure handlers without a valid MIC.
+
+Check the receiving interface, role and EAPOL-Key lengths before
+dispatch. Require an established PTK and verify the request MIC
+using the same descriptor version as the transmit path. Track the
+supplicant request counter separately for each PTK.
+
+Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
+---
+--- a/mt_wifi/embedded/security/cmm_wpa.c
++++ b/mt_wifi/embedded/security/cmm_wpa.c
+@@ -27,6 +27,7 @@
+ */
+ #include "rt_config.h"
+ #include <linux/random.h>
++#include <crypto/utils.h>
+ 
+ /* --------------------EddySEC Start---------------- */
+ 
+@@ -3503,23 +3504,12 @@ VOID WPACalculateMIC(
+ 	IN UINT8 key_deri_alg,
+ 	OUT PEAPOL_PACKET pMsg)
+ {
+-	UCHAR *OutBuffer;
+-	ULONG FrameLen = 0;
++	UCHAR *OutBuffer = (UCHAR *)pMsg;
++	ULONG FrameLen = CONV_ARRARY_TO_UINT16(pMsg->Body_Len) + LENGTH_EAPOL_H;
+ 	UCHAR	mic[LEN_KEY_DESC_MIC_MAX];
+ 	UCHAR	digest[80] = {0};
+ 	UINT8 mic_len = LEN_KEY_DESC_MIC;
+-	/* allocate memory for MIC calculation*/
+-	os_alloc_mem(NULL, (PUCHAR *)&OutBuffer, 512);
+ 
+-	if (OutBuffer == NULL) {
+-		MTWF_DBG(NULL, DBG_CAT_SEC, DBG_SUBCAT_ALL, DBG_LVL_ERROR, "!!!CalculateMIC: no memory!!!\n");
+-		return;
+-	}
+-
+-	/* make a frame for calculating MIC.*/
+-	MakeOutgoingFrame(OutBuffer, &FrameLen,
+-					  CONV_ARRARY_TO_UINT16(pMsg->Body_Len) + 4, pMsg,
+-					  END_OF_ARGS);
+ 	NdisZeroMemory(mic, sizeof(mic));
+ 
+ 	/* Calculate MIC*/
+@@ -3558,7 +3548,6 @@ VOID WPACalculateMIC(
+ 
+ 	/* store the calculated MIC*/
+ 	NdisMoveMemory(pMsg->KeyDesc.KeyMicAndData, mic, mic_len);
+-	os_free_mem(OutBuffer);
+ }
+ 
+ 
+@@ -4059,6 +4048,42 @@ VOID WPAConstructEapolKeyData(
+ }
+ 
+ 
++static UCHAR wpa_key_desc_ver(MAC_TABLE_ENTRY *pEntry,
++				  struct _SECURITY_CONFIG *pSecPairwise)
++{
++	if (IS_AKM_WPA3_192BIT(pSecPairwise->AKMMap) ||
++		IS_AKM_WPA3PSK(pSecPairwise->AKMMap) ||
++#ifdef DPP_SUPPORT
++		IS_AKM_DPP(pSecPairwise->AKMMap) ||
++#endif /* DPP_SUPPORT */
++		IS_AKM_OWE(pSecPairwise->AKMMap) ||
++#ifdef CONFIG_HOTSPOT_R2
++		CLIENT_STATUS_TEST_FLAG(pEntry, fCLIENT_STATUS_OSEN_CAPABLE) ||
++#endif /* CONFIG_HOTSPOT_R2 */
++#ifdef OCE_FILS_SUPPORT
++		IS_AKM_FILS_Entry(pEntry) ||
++#endif /* OCE_FILS_SUPPORT */
++		(pSecPairwise->key_deri_alg == SEC_KEY_DERI_SHA384))
++		return KEY_DESC_NOT_DEFINED;
++
++	/* Key Descriptor Version (bits 0-2) for AKM 00-0F-AC:3 through 00-0F-AC:6 */
++	if (IS_AKM_SHA256(pSecPairwise->AKMMap)
++#ifdef DOT11W_PMF_SUPPORT
++		|| (pSecPairwise->key_deri_alg == SEC_KEY_DERI_SHA256)
++#endif /* DOT11W_PMF_SUPPORT */
++	   )
++		return KEY_DESC_EXT;
++
++	/* Group messages must also use the pairwise cipher. */
++	if (IS_CIPHER_TKIP(pSecPairwise->PairwiseCipher))
++		return KEY_DESC_TKIP;
++#ifdef CONFIG_HOTSPOT_R3
++	if (pSecPairwise->bIsWPA2EntOSEN == TRUE)
++		return KEY_DESC_NOT_DEFINED;
++#endif /* CONFIG_HOTSPOT_R3 */
++	return KEY_DESC_AES;
++}
++
+ VOID WPAConstructEapolMsg(
+ 	IN PMAC_TABLE_ENTRY pEntry,
+ 	IN UCHAR MsgType,
+@@ -4092,38 +4117,7 @@ VOID WPAConstructEapolMsg(
+ 	else
+ 		pMsg->KeyDesc.Type = WPA1_KEY_DESC;
+ 
+-	if (IS_AKM_WPA3_192BIT(pSecPairwise->AKMMap) ||
+-	    IS_AKM_WPA3PSK(pSecPairwise->AKMMap) ||
+-#ifdef DPP_SUPPORT
+-	    IS_AKM_DPP(pSecPairwise->AKMMap) ||
+-#endif /* DPP_SUPPORT */
+-	    IS_AKM_OWE(pSecPairwise->AKMMap) ||
+-#ifdef CONFIG_HOTSPOT_R2
+-	    CLIENT_STATUS_TEST_FLAG(pEntry, fCLIENT_STATUS_OSEN_CAPABLE) ||
+-#endif /* CONFIG_HOTSPOT_R2 */
+-#ifdef OCE_FILS_SUPPORT
+-		IS_AKM_FILS_Entry(pEntry) ||
+-#endif /* OCE_FILS_SUPPORT */
+-	    (pSecPairwise->key_deri_alg == SEC_KEY_DERI_SHA384))
+-		KeyDescVer = KEY_DESC_NOT_DEFINED;
+-	/* Key Descriptor Version (bits 0-2) specifies the key descriptor version type*/
+-	/* AKM is 00-0F-AC:3, 00-0F-AC:4, , 00-0F-AC:5, , 00-0F-AC:6 */
+-	else if (IS_AKM_SHA256(pSecPairwise->AKMMap)
+-#ifdef DOT11W_PMF_SUPPORT
+-		|| (pSecPairwise->key_deri_alg == SEC_KEY_DERI_SHA256)
+-#endif /* DOT11W_PMF_SUPPORT */
+-	   )
+-		KeyDescVer = KEY_DESC_EXT;
+-	else if (((MsgType <= EAPOL_PAIR_MSG_4) && IS_CIPHER_TKIP(pSecPairwise->PairwiseCipher))
+-			 || ((MsgType >= EAPOL_GROUP_MSG_1) && IS_CIPHER_TKIP(pSecPairwise->PairwiseCipher)))   /* Must see pairwise cipher*/
+-		KeyDescVer = KEY_DESC_TKIP;
+-#ifdef CONFIG_HOTSPOT_R3
+-	else if (pSecPairwise->bIsWPA2EntOSEN == TRUE)
+-		KeyDescVer = KEY_DESC_NOT_DEFINED;
+-#endif
+-	else
+-		KeyDescVer = KEY_DESC_AES;
+-
++	KeyDescVer = wpa_key_desc_ver(pEntry, pSecPairwise);
+ 	pMsg->KeyDesc.KeyInfo.KeyDescVer = KeyDescVer;
+ 
+ 	/* Specify Key Type as Group(0) or Pairwise(1)*/
+@@ -6818,6 +6812,7 @@ VOID PeerPairMsg4Action(
+ 
+ 	pEntry->PrivacyFilter = Ndis802_11PrivFilterAcceptAll;
+ 	pHandshake4Way->WpaState = AS_PTKINITDONE;
++	pHandshake4Way->RequestReplayValid = FALSE;
+ 	pHandshake4Way->GTKState = REKEY_ESTABLISHED;
+ 	/* update GroupKeyId to indicate rekey success with this key id */
+ 	pSecConfig->GroupKeyId = pEntry->wdev->SecConfig.GroupKeyId;
+@@ -7443,6 +7438,44 @@ static VOID WpaEAPOLStartAction(
+ }
+ 
+ 
++#ifdef CONFIG_AP_SUPPORT
++static BOOLEAN wpa_key_request_valid(MAC_TABLE_ENTRY *entry, PEAPOL_PACKET msg,
++				     KEY_INFO info, UINT mic_len)
++{
++	struct _SECURITY_CONFIG *sec = &entry->SecConfig;
++	PHANDSHAKE_PROFILE hs = &sec->Handshake;
++	UCHAR *counter = msg->KeyDesc.ReplayCounter;
++	UCHAR *mic = msg->KeyDesc.KeyMicAndData;
++	UCHAR received[LEN_KEY_DESC_MIC_MAX];
++	BOOLEAN valid;
++
++	if (!IS_ENTRY_CLIENT(entry) || hs->WpaState != AS_PTKINITDONE ||
++	    !info.KeyMic || !info.Secure || !mic_len ||
++	    (info.Error && !IS_CIPHER_TKIP(sec->PairwiseCipher) &&
++	     !IS_CIPHER_TKIP(sec->GroupCipher)) ||
++	    info.KeyDescVer != wpa_key_desc_ver(entry, sec) ||
++	    !memchr_inv(sec->PTK, 0, mic_len))
++		return FALSE;
++
++	/* Supplicant requests have a separate counter for the current PTK. */
++	if (hs->RequestReplayValid &&
++	    memcmp(counter, hs->RequestReplayCounter, LEN_KEY_DESC_REPLAY) <= 0)
++		return FALSE;
++
++	NdisMoveMemory(received, mic, mic_len);
++	NdisZeroMemory(mic, mic_len);
++	WPACalculateMIC(info.KeyDescVer, sec->AKMMap, sec->PTK, sec->key_deri_alg, msg);
++	valid = !crypto_memneq(received, mic, mic_len);
++	NdisMoveMemory(mic, received, mic_len);
++	if (!valid)
++		return FALSE;
++
++	NdisMoveMemory(hs->RequestReplayCounter, counter, LEN_KEY_DESC_REPLAY);
++	hs->RequestReplayValid = TRUE;
++	return TRUE;
++}
++#endif /* CONFIG_AP_SUPPORT */
++
+ /*
+     ==========================================================================
+     Description:
+@@ -7470,17 +7503,30 @@ static VOID WpaEAPOLKeyAction(
+ 	PSECURITY_CONFIG pSecConfig  = NULL;
+ 	PHANDSHAKE_PROFILE pHandshake4Way  = NULL;
+ 	unsigned char hdr_len = LENGTH_802_11;
++	UINT mic_len = LEN_KEY_DESC_MIC;
++	UINT8 *key_data_len_ptr;
++	UINT32 wdev_type;
++	BOOLEAN ap_role;
++
++	if (!Elem->wdev || Elem->MsgLen < hdr_len)
++		return;
++	wdev_type = Elem->wdev->wdev_type;
++	ap_role = wdev_type == WDEV_TYPE_AP || wdev_type == WDEV_TYPE_GO;
+ 	pHeader = (PHEADER_802_11)Elem->Msg;
+ #ifdef A4_CONN
+ 	if (pHeader->FC.FrDs == 1 && pHeader->FC.ToDs == 1)
+ 		hdr_len = LENGTH_802_11_WITH_ADDR4;
+ #endif
+ 
++	if (Elem->MsgLen < hdr_len + LENGTH_802_1_H + sizeof(EAPOL_PACKET))
++		return;
++
+ 	pEapol_packet = (PEAPOL_PACKET)&Elem->Msg[hdr_len + LENGTH_802_1_H];
+ 	eapol_len = CONV_ARRARY_TO_UINT16(pEapol_packet->Body_Len) + LENGTH_EAPOL_H;
+ 	MTWF_DBG(pAd, DBG_CAT_SEC, DBG_SUBCAT_ALL, DBG_LVL_INFO, "Receive EAPoL-Key frame from "MACSTR"\n", MAC2STR(pHeader->Addr2));
+ 
+-	if (eapol_len > Elem->MsgLen - hdr_len - LENGTH_802_1_H) {
++	if (eapol_len < sizeof(EAPOL_PACKET) || pEapol_packet->ProType != EAPOLKey ||
++	    eapol_len > Elem->MsgLen - hdr_len - LENGTH_802_1_H) {
+ 		MTWF_DBG(pAd, DBG_CAT_SEC, DBG_SUBCAT_ALL, DBG_LVL_ERROR, "The length of EAPoL packet is invalid from "MACSTR"\n", MAC2STR(pHeader->Addr2));
+ 		return;
+ 	}
+@@ -7510,9 +7556,8 @@ static VOID WpaEAPOLKeyAction(
+ 
+ 	if (pEntry == NULL)
+ 	{
+-		UINT32 wdev_type = Elem->wdev->wdev_type;
+ #ifdef CONFIG_AP_SUPPORT
+-		if (wdev_type == WDEV_TYPE_AP)
++		if (ap_role)
+ 			pEntry = MacTableLookup(pAd, pHeader->Addr2);
+ #endif
+ #ifdef CONFIG_STA_SUPPORT
+@@ -7520,7 +7565,7 @@ static VOID WpaEAPOLKeyAction(
+ 			pEntry = MacTableLookup2(pAd, pHeader->Addr2, Elem->wdev);
+ #endif
+ 
+-		if (!pEntry) {
++		if (!pEntry || pEntry->wdev != Elem->wdev) {
+ 			MTWF_DBG(pAd, DBG_CAT_SEC, DBG_SUBCAT_ALL, DBG_LVL_ERROR, "MacTableLookup FAILE with A2 "MACSTR"\n", MAC2STR(pHeader->Addr2));
+ 			return;
+ 		}
+@@ -7538,6 +7583,18 @@ static VOID WpaEAPOLKeyAction(
+ 	tr_entry = &tr_ctl->tr_entry[pEntry->wcid];
+ 	pSecConfig = &pEntry->SecConfig;
+ 	pHandshake4Way = &pSecConfig->Handshake;
++	if (IS_AKM_SHA384(pSecConfig->AKMMap) || pSecConfig->key_deri_alg == SEC_KEY_DERI_SHA384)
++		mic_len = LEN_KEY_DESC_MIC_SHA384;
++#ifdef OCE_FILS_SUPPORT
++	if (IS_AKM_FILS_Entry(pEntry))
++		mic_len = 0;
++#endif /* OCE_FILS_SUPPORT */
++	if (eapol_len < sizeof(EAPOL_PACKET) + mic_len + 2)
++		return;
++	key_data_len_ptr = pEapol_packet->KeyDesc.KeyMicAndData + mic_len;
++	if (CONV_ARRARY_TO_UINT16(key_data_len_ptr) >
++		eapol_len - sizeof(EAPOL_PACKET) - mic_len - 2)
++		return;
+ 
+ 	/* The value 1 shall be used for all EAPOL-Key frames to and from a STA when */
+ 	/* neither the group nor pairwise ciphers are CCMP for Key Descriptor 1.*/
+@@ -7571,6 +7628,9 @@ static VOID WpaEAPOLKeyAction(
+ 		/* An EAPOL-Key frame that is sent by the Supplicant in response to an EAPOL-*/
+ 		/* Key frame from the Authenticator must not have the Ack bit set.*/
+ 		if (peerKeyInfo.KeyAck == 1) {
++			if (ap_role)
++				return;
++
+ 			/* The frame is snet by Authenticator. So the Supplicant side shall handle this.*/
+ 			/*
+ 				IOT with 3COM 3CRWE454G72, Mode : WL-525 : According to 802.11i spec, actually we don't need to check the peerKeyInfo.Secure == 0 form peer RootAP
+@@ -7615,6 +7675,11 @@ static VOID WpaEAPOLKeyAction(
+ 		} else {
+ 			/* The frame is snet by Supplicant.So the Authenticator side shall handle this. */
+ #ifdef CONFIG_AP_SUPPORT
++			if (peerKeyInfo.Request &&
++			    (!ap_role || tr_entry->PortSecured != WPA_802_1X_PORT_SECURED ||
++			     !wpa_key_request_valid(pEntry, pEapol_packet, peerKeyInfo, mic_len)))
++				return;
++
+ 			if ((peerKeyInfo.KeyMic == 1) && (peerKeyInfo.Request == 1)
+ 				&& (peerKeyInfo.Error == 1)) {
+ 				/* The Supplicant uses a single Michael MIC Failure Report frame */
+@@ -7642,14 +7707,6 @@ static VOID WpaEAPOLKeyAction(
+ 					1. message 2 of 4-way HS in WPA or WPA2
+ 					2. message 4 of 4-way HS in WPA
+ 					*/
+-					UINT8 mic_len = LEN_KEY_DESC_MIC;
+-					UINT8 *key_data_len_ptr = NULL;
+-
+-					if (IS_AKM_SHA384(pEntry->SecConfig.AKMMap))
+-						mic_len = LEN_KEY_DESC_MIC_SHA384;
+-
+-					key_data_len_ptr = pEapol_packet->KeyDesc.KeyMicAndData + mic_len;
+-
+ 					if (CONV_ARRARY_TO_UINT16(key_data_len_ptr) == 0)
+ 						PeerPairMsg4Action(pAd, pEntry, &pEntry->SecConfig, Elem);
+ 					else
+--- a/mt_wifi/embedded/include/security/sec_cmm.h
++++ b/mt_wifi/embedded/include/security/sec_cmm.h
+@@ -385,6 +385,8 @@ typedef struct _HANDSHAKE_PROFILE {
+ 	UCHAR SNonce[LEN_KEY_DESC_NONCE];
+ 	UCHAR GNonce[LEN_KEY_DESC_NONCE];
+ 	UCHAR ReplayCounter[LEN_KEY_DESC_REPLAY];
++	UCHAR RequestReplayCounter[LEN_KEY_DESC_REPLAY];
++	BOOLEAN RequestReplayValid;
+ 	UINT8 WpaState;
+ 	UINT8 GTKState;
+ 	UCHAR MsgType; /*Record 4 way/2 way status for message retry judgement */

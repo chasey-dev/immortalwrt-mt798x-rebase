@@ -1,0 +1,25 @@
+From: chasey-dev <ellenyoung0912@gmail.com>
+Subject: [PATCH] net: mediatek: hnat: exclude WAN ports from downlink HQoS
+
+HNAT matches interface names by prefix. For example, with "lan5" as
+the WAN port and "lan" as the LAN prefix, both IS_WAN() and
+IS_LAN_GRP() match lan5. Enabling only downlink HQoS then causes
+HQOS_FLAG() to set fqos for uplink flows leaving through lan5.
+
+Exclude WAN ports from the downlink check so that only the uplink
+setting controls HQoS on those ports, even when their names match
+the LAN or LAN2 prefix.
+
+Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
+---
+--- a/drivers/net/ethernet/mediatek/mtk_hnat/hnat.h
++++ b/drivers/net/ethernet/mediatek/mtk_hnat/hnat.h
+@@ -1471,7 +1471,7 @@ enum FoeIpAct {
+ 
+ #define HQOS_FLAG(dev, skb, qid)				\
+ 	((IS_HQOS_UL_MODE && IS_WAN(dev)) ||			\
+-	 (IS_HQOS_DL_MODE && IS_LAN_GRP(dev)) ||		\
++	 (IS_HQOS_DL_MODE && !IS_WAN(dev) && IS_LAN_GRP(dev)) ||	\
+ 	 (IS_PPPQ_MODE && (IS_PPPQ_PATH(dev, skb) ||		\
+ 			   qid >= MAX_PPPQ_QUEUE_NUM)))
+ 

@@ -1,0 +1,355 @@
+From: chasey-dev <ellenyoung0912@gmail.com>
+Subject: [PATCH] mtk: mt_wifi: preserve station keys on rejected associations
+
+A WPS IE can cause the AP to skip RSN validation even when WSC is
+disabled. The AP also removes the current pairwise key before it
+knows whether a reassociation request will succeed.
+
+Honor the BSS WSC settings and validate the RSNE whenever the station
+supplies one. Leave the AKM selection for WEP and OSEN intact.
+
+Check the SSID and access policy first. Restore the negotiated state
+if association or FT validation fails and defer key removal and
+station notification until the AP accepts the request.
+
+Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
+---
+--- a/mt_wifi/embedded/fsm/ap_mgmt_assoc.c
++++ b/mt_wifi/embedded/fsm/ap_mgmt_assoc.c
+@@ -634,6 +634,9 @@ static USHORT APBuildAssociation
+ 			if (pEntry->bWscCapable == FALSE)
+ #endif /* WSC_AP_SUPPORT */
+ 			{
++				/* WEP and OSEN set their AKM outside RSN validation. */
++				if (ie_list->RSNIE_Len || IS_AKM_WPA_CAPABILITY_Entry(wdev))
++					pEntry->SecConfig.AKMMap = 0;
+ 				/* check the validity of the received RSNIE */
+ 				StatusCode = WPAValidateRSNIE(&wdev->SecConfig,
+ 							      &pEntry->SecConfig,
+@@ -1213,10 +1216,14 @@ BOOLEAN PeerAssocReqCmmSanity
+ 
+ 			if (NdisEqualMemory(eid_ptr->Octet, WPS_OUI, 4)) {
+ #ifdef WSC_AP_SUPPORT
+-#ifdef WSC_V2_SUPPORT
++				PWSC_CTRL wsc_ctrl =
++					&pAd->ApCfg.MBSSID[pEntry->func_tb_idx].wdev.WscControl;
+ 
+-				if ((pAd->ApCfg.MBSSID[pEntry->func_tb_idx].wdev.WscControl.WscV2Info.bWpsEnable) ||
+-					(pAd->ApCfg.MBSSID[pEntry->func_tb_idx].wdev.WscControl.WscV2Info.bEnableWpsV2 == FALSE))
++				if (wsc_ctrl->WscConfMode == WSC_DISABLE)
++					break;
++#ifdef WSC_V2_SUPPORT
++				if (wsc_ctrl->WscV2Info.bWpsEnable ||
++					!wsc_ctrl->WscV2Info.bEnableWpsV2)
+ #endif /* WSC_V2_SUPPORT */
+ 					ie_lists->bWscCapable = TRUE;
+ 
+@@ -1590,6 +1597,28 @@ static VOID ap_cmm_peer_assoc_req_action
+ 	struct legacy_rate *rate;
+ 	BSS_STRUCT *pMbss;
+ 	BOOLEAN bAssocSkip = FALSE;
++	BOOLEAN replace_key = FALSE;
++	BOOLEAN restore_assoc = FALSE;
++	struct {
++		SST sst;
++		UINT32 akm, pairwise, group;
++		UINT8 wpa_state, port, key_deri_alg;
++#ifdef DOT1X_SUPPORT
++		BOOLEAN ieee8021x;
++#endif /* DOT1X_SUPPORT */
++		NDIS_802_11_PRIVACY_FILTER privacy;
++		UCHAR *pmkid, *pmk_cache;
++		UCHAR pmk[LEN_MAX_PMK];
++		UCHAR rsn_ie[MAX_LEN_OF_RSNIE], rsn_len;
++#ifdef DOT11W_PMF_SUPPORT
++		BOOLEAN pmf, mfpc, mfpr;
++		UINT32 igtk_cipher;
++#endif /* DOT11W_PMF_SUPPORT */
++#ifdef WSC_AP_SUPPORT
++		BOOLEAN wsc;
++		UCHAR eapol;
++#endif /* WSC_AP_SUPPORT */
++	} prev = {0};
+ 	CHAR rssi;
+ 	IE_LISTS *ie_list = NULL;
+ 	HEADER_802_11 AssocRspHdr;
+@@ -2016,82 +2045,6 @@ static VOID ap_cmm_peer_assoc_req_action
+ 
+ #endif /* DOT11W_PMF_SUPPORT */
+ 
+-	/* clear the previous Pairwise key table */
+-	if ((pEntry->Aid != 0)
+-#ifdef DOT11R_FT_SUPPORT
+-	&& (!IS_FT_STA(pEntry))
+-#endif /* DOT11R_FT_SUPPORT */
+-#ifdef OCE_FILS_SUPPORT
+-		&& (pEntry->filsInfo.auth_algo != AUTH_MODE_FILS)
+-#endif /* OCE_FILS_SUPPORT */
+-		&& ((!IS_AKM_OPEN(pEntry->SecConfig.AKMMap)) || (!IS_AKM_SHARED(pEntry->SecConfig.AKMMap))
+-#ifdef DOT1X_SUPPORT
+-			|| IS_IEEE8021X(&pEntry->SecConfig)
+-#endif /* DOT1X_SUPPORT */
+-		   )) {
+-		ASIC_SEC_INFO *Info;
+-		/* clear GTK state */
+-		pEntry->SecConfig.Handshake.GTKState = REKEY_NEGOTIATING;
+-		NdisZeroMemory(&pEntry->SecConfig.PTK, LEN_MAX_PTK);
+-		/* Set key material to Asic */
+-
+-		os_alloc_mem(pAd, (UCHAR **)&Info, sizeof(ASIC_SEC_INFO));
+-		os_zero_mem(Info, sizeof(ASIC_SEC_INFO));
+-		Info->Operation = SEC_ASIC_REMOVE_PAIRWISE_KEY;
+-
+-
+-#ifndef SW_CONNECT_SUPPORT
+-		Info->Wcid = pEntry->wcid;
+-#else   /* !SW_CONNECT_SUPPORT */
+-		/* only need to del the real wcid key */
+-		Info->Wcid = pEntry->hw_wcid;
+-		if (!HcIsDummyWcid(pAd, Info->Wcid))
+-#endif  /* SW_CONNECT_SUPPORT */
+-		{
+-			/* Set key material to Asic */
+-			HW_ADDREMOVE_KEYTABLE(pAd, Info);
+-		}
+-#if defined(DOT1X_SUPPORT) && !defined(RADIUS_ACCOUNTING_SUPPORT)
+-
+-		/* Notify 802.1x daemon to clear this sta info */
+-		if (IS_AKM_1X(pEntry->SecConfig.AKMMap)
+-			|| IS_IEEE8021X(&pEntry->SecConfig))
+-			DOT1X_InternalCmdAction(pAd, pEntry, DOT1X_DISCONNECT_ENTRY);
+-
+-#endif /* DOT1X_SUPPORT */
+-		os_free_mem(Info);
+-	}
+-
+-#ifdef WSC_AP_SUPPORT
+-	/* since sta has been left, ap should receive EapolStart and EapRspId again. */
+-	pEntry->Receive_EapolStart_EapRspId = 0;
+-	pEntry->bWscCapable = ie_list->bWscCapable;
+-#ifdef WSC_V2_SUPPORT
+-
+-	if ((wsc_ctrl->WscV2Info.bEnableWpsV2) &&
+-		(wsc_ctrl->WscV2Info.bWpsEnable == FALSE))
+-		;
+-	else
+-#endif /* WSC_V2_SUPPORT */
+-	{
+-		if (pEntry->func_tb_idx < pAd->ApCfg.BssidNum) {
+-			if (MAC_ADDR_EQUAL(pEntry->Addr, wsc_ctrl->EntryAddr)) {
+-				BOOLEAN Cancelled;
+-
+-				RTMPZeroMemory(wsc_ctrl->EntryAddr, MAC_ADDR_LEN);
+-				RTMPCancelTimer(&wsc_ctrl->EapolTimer, &Cancelled);
+-				wsc_ctrl->EapolTimerRunning = FALSE;
+-			}
+-		}
+-
+-		if ((ie_list->RSNIE_Len == 0) &&
+-			(IS_AKM_WPA_CAPABILITY_Entry(wdev)) &&
+-			(wsc_ctrl->WscConfMode != WSC_DISABLE))
+-			pEntry->bWscCapable = TRUE;
+-	}
+-
+-#endif /* WSC_AP_SUPPORT */
+-
+ 		/* for hidden SSID sake, SSID in AssociateRequest should be fully verified */
+ 		if ((ie_list->SsidLen != pMbss->SsidLen) ||
+ 			(NdisEqualMemory(ie_list->Ssid, pMbss->Ssid, ie_list->SsidLen) == 0))
+@@ -2128,6 +2081,84 @@ static VOID ap_cmm_peer_assoc_req_action
+ 			  sAssoc, pEntry->func_tb_idx, sAssoc, MAC2STR(ie_list->Addr2));
+ #endif
+ 
++#if defined(CONFIG_MAP_SUPPORT) && defined(MAP_BL_SUPPORT)
++	if (bBlReject)
++		goto SendAssocResponse;
++#endif /* defined(CONFIG_MAP_SUPPORT) && defined(MAP_BL_SUPPORT) */
++	if (bACLReject || bAssocSkip)
++		goto SendAssocResponse;
++
++	/* Validation may change the negotiated state before FT accepts the request. */
++	prev.sst = pEntry->Sst;
++	prev.rsn_len = pEntry->RSNIE_Len;
++	NdisMoveMemory(prev.rsn_ie, pEntry->RSN_IE, prev.rsn_len);
++	prev.akm = pEntry->SecConfig.AKMMap;
++	prev.pairwise = pEntry->SecConfig.PairwiseCipher;
++	prev.group = pEntry->SecConfig.GroupCipher;
++	prev.wpa_state = pEntry->SecConfig.Handshake.WpaState;
++	prev.port = tr_entry->PortSecured;
++	prev.privacy = pEntry->PrivacyFilter;
++#ifdef DOT1X_SUPPORT
++	prev.ieee8021x = pEntry->SecConfig.IEEE8021X;
++#endif /* DOT1X_SUPPORT */
++	prev.key_deri_alg = pEntry->SecConfig.key_deri_alg;
++	prev.pmkid = pEntry->SecConfig.pmkid;
++	prev.pmk_cache = pEntry->SecConfig.pmk_cache;
++	NdisMoveMemory(prev.pmk, pEntry->SecConfig.PMK, sizeof(prev.pmk));
++#ifdef DOT11W_PMF_SUPPORT
++	prev.mfpc = pEntry->SecConfig.PmfCfg.MFPC;
++	prev.mfpr = pEntry->SecConfig.PmfCfg.MFPR;
++	prev.igtk_cipher = pEntry->SecConfig.PmfCfg.igtk_cipher;
++	prev.pmf = pEntry->SecConfig.PmfCfg.UsePMFConnect;
++#endif /* DOT11W_PMF_SUPPORT */
++#ifdef WSC_AP_SUPPORT
++	prev.wsc = pEntry->bWscCapable;
++	prev.eapol = pEntry->Receive_EapolStart_EapRspId;
++#endif /* WSC_AP_SUPPORT */
++	restore_assoc = TRUE;
++	store_pmkid_cache_in_sec_config(pAd, pEntry, INVALID_PMKID_IDX);
++	replace_key = pEntry->Aid != 0 &&
++		(!IS_CIPHER_NONE_OR_WEP_Entry(pEntry)
++#ifdef DOT1X_SUPPORT
++		 || prev.ieee8021x
++#endif /* DOT1X_SUPPORT */
++		)
++#ifdef DOT11R_FT_SUPPORT
++		&& !IS_FT_STA(pEntry)
++#endif /* DOT11R_FT_SUPPORT */
++#ifdef OCE_FILS_SUPPORT
++		&& pEntry->filsInfo.auth_algo != AUTH_MODE_FILS
++#endif /* OCE_FILS_SUPPORT */
++		;
++
++#ifdef WSC_AP_SUPPORT
++	/* since sta has been left, ap should receive EapolStart and EapRspId again. */
++	pEntry->Receive_EapolStart_EapRspId = 0;
++	/* A station offering RSN must complete RSN validation. */
++	if (ie_list->RSNIE_Len)
++		ie_list->bWscCapable = FALSE;
++	pEntry->bWscCapable = ie_list->bWscCapable;
++#ifdef WSC_V2_SUPPORT
++	if (!wsc_ctrl->WscV2Info.bEnableWpsV2 || wsc_ctrl->WscV2Info.bWpsEnable)
++#endif /* WSC_V2_SUPPORT */
++	{
++		if (pEntry->func_tb_idx < pAd->ApCfg.BssidNum &&
++			MAC_ADDR_EQUAL(pEntry->Addr, wsc_ctrl->EntryAddr)) {
++			BOOLEAN Cancelled;
++
++			RTMPZeroMemory(wsc_ctrl->EntryAddr, MAC_ADDR_LEN);
++			RTMPCancelTimer(&wsc_ctrl->EapolTimer, &Cancelled);
++			wsc_ctrl->EapolTimerRunning = FALSE;
++		}
++
++		if ((ie_list->RSNIE_Len == 0) &&
++			(IS_AKM_WPA_CAPABILITY_Entry(wdev)) &&
++			(wsc_ctrl->WscConfMode != WSC_DISABLE))
++			pEntry->bWscCapable = TRUE;
++	}
++
++#endif /* WSC_AP_SUPPORT */
++
+ 	p_sum_rate = (PUCHAR)sum_rate;
+ 	SupportRate(rate, &p_sum_rate, &sum_rate_len, &MaxSupportedRate);
+ 
+@@ -2159,10 +2190,6 @@ static VOID ap_cmm_peer_assoc_req_action
+ 	/* 2. qualify this STA's auth_asoc status in the MAC table, decide StatusCode */
+ 	StatusCode = APBuildAssociation(pAd, pEntry, ie_list, MaxSupportedRate, &Aid, isReassoc);
+ 
+-	if (StatusCode == MLME_SUCCESS && (pEntry->Sst == SST_ASSOC)) {
+-		update_sta_conn_state(pEntry->wdev, pEntry);
+-	}
+-
+ #ifdef WAPP_SUPPORT
+ 	if (StatusCode != MLME_SUCCESS && !pAd->CommonCfg.bWappSupportDisabled)
+ 		wapp_assoc_fail = MLME_UNABLE_HANDLE_STA;
+@@ -2306,8 +2333,12 @@ SendAssocResponse:
+ 		MlmeFreeMemory((PVOID) pOutBuffer);
+ 		pOutBuffer = NULL;
+ 		RTMPSendWirelessEvent(pAd, IW_MAC_FILTER_LIST_EVENT_FLAG, ie_list->Addr2, wdev->wdev_idx, 0);
+-#ifdef WSC_V2_SUPPORT
+ 
++		/* Keep the current session when the new request is rejected. */
++		if (pEntry && pEntry->Sst == SST_ASSOC)
++			goto LabelOK;
++
++#ifdef WSC_V2_SUPPORT
+ 		/* If this STA exists, delete it. */
+ 		if (pEntry)
+ 			MacTableDeleteEntry(pAd, pEntry->wcid, pEntry->Addr);
+@@ -2362,6 +2393,7 @@ SendAssocResponse:
+ 				MTWF_DBG(pAd, DBG_CAT_AP, DBG_SUBCAT_ALL, DBG_LVL_ERROR,
+ 					"disallowing connection, DevOwnRole=%u,DevPeerRole=%u,controller=%d\n",
+ 					 wdev->MAPCfg.DevOwnRole, pEntry->DevPeerRole, is_controller_found(wdev));
++			restore_assoc = FALSE;
+ 			MlmeDeAuthAction(pAd, pEntry, REASON_DECLINED, FALSE);
+ 			goto LabelOK;
+ 		} else
+@@ -3081,6 +3113,35 @@ SendAssocResponse:
+ 	}
+ #endif /* OCE_FILS_SUPPORT */
+ 
++	if (StatusCode == MLME_SUCCESS && pEntry->Sst == SST_ASSOC) {
++		restore_assoc = FALSE;
++		if (replace_key) {
++			ASIC_SEC_INFO key = {0};
++
++			/* clear GTK state */
++			pEntry->SecConfig.Handshake.GTKState = REKEY_NEGOTIATING;
++			NdisZeroMemory(pEntry->SecConfig.PTK, LEN_MAX_PTK);
++			key.Operation = SEC_ASIC_REMOVE_PAIRWISE_KEY;
++#ifndef SW_CONNECT_SUPPORT
++			key.Wcid = pEntry->wcid;
++#else /* !SW_CONNECT_SUPPORT */
++			/* only need to del the real wcid key */
++			key.Wcid = pEntry->hw_wcid;
++			if (!HcIsDummyWcid(pAd, key.Wcid))
++#endif /* SW_CONNECT_SUPPORT */
++			{
++				/* Set key material to Asic */
++				HW_ADDREMOVE_KEYTABLE(pAd, &key);
++			}
++#if defined(DOT1X_SUPPORT) && !defined(RADIUS_ACCOUNTING_SUPPORT)
++			/* Notify 802.1x daemon to clear this sta info */
++			if (IS_AKM_1X(prev.akm) || prev.ieee8021x)
++				DOT1X_InternalCmdAction(pAd, pEntry, DOT1X_DISCONNECT_ENTRY);
++#endif /* defined(DOT1X_SUPPORT) && !defined(RADIUS_ACCOUNTING_SUPPORT) */
++		}
++		update_sta_conn_state(pEntry->wdev, pEntry);
++	}
++
+ 	MiniportMMRequest(pAd, 0, pOutBuffer, FrameLen);
+ 
+ #ifdef WHNAT_SUPPORT
+@@ -3563,6 +3624,34 @@ assoc_post:
+ #endif
+ #endif
+ LabelOK:
++	if (restore_assoc) {
++		pEntry->Sst = prev.sst;
++		pEntry->RSNIE_Len = prev.rsn_len;
++		NdisMoveMemory(pEntry->RSN_IE, prev.rsn_ie, prev.rsn_len);
++		pEntry->SecConfig.AKMMap = prev.akm;
++		pEntry->SecConfig.PairwiseCipher = prev.pairwise;
++		pEntry->SecConfig.GroupCipher = prev.group;
++		pEntry->SecConfig.Handshake.WpaState = prev.wpa_state;
++		tr_entry->PortSecured = prev.port;
++		pEntry->PrivacyFilter = prev.privacy;
++#ifdef DOT1X_SUPPORT
++		pEntry->SecConfig.IEEE8021X = prev.ieee8021x;
++#endif /* DOT1X_SUPPORT */
++		pEntry->SecConfig.key_deri_alg = prev.key_deri_alg;
++		pEntry->SecConfig.pmkid = prev.pmkid;
++		pEntry->SecConfig.pmk_cache = prev.pmk_cache;
++		NdisMoveMemory(pEntry->SecConfig.PMK, prev.pmk, sizeof(prev.pmk));
++#ifdef DOT11W_PMF_SUPPORT
++		pEntry->SecConfig.PmfCfg.MFPC = prev.mfpc;
++		pEntry->SecConfig.PmfCfg.MFPR = prev.mfpr;
++		pEntry->SecConfig.PmfCfg.igtk_cipher = prev.igtk_cipher;
++		pEntry->SecConfig.PmfCfg.UsePMFConnect = prev.pmf;
++#endif /* DOT11W_PMF_SUPPORT */
++#ifdef WSC_AP_SUPPORT
++		pEntry->bWscCapable = prev.wsc;
++		pEntry->Receive_EapolStart_EapRspId = prev.eapol;
++#endif /* WSC_AP_SUPPORT */
++	}
+ #ifdef RT_CFG80211_SUPPORT
+ 
+ 	if ((StatusCode != MLME_SUCCESS) &&
+@@ -3589,6 +3678,7 @@ free_check:
+ 		os_free_mem(ie_list->CustomerVendorIE.pointer);
+ #endif /* CUSTOMER_VENDOR_IE_SUPPORT */
+ 
++	memzero_explicit(prev.pmk, sizeof(prev.pmk));
+ 	if (ie_list != NULL)
+ 		os_free_mem(ie_list);
+ #ifdef DOT11R_FT_SUPPORT

@@ -1,0 +1,148 @@
+From: chasey-dev <ellenyoung0912@gmail.com>
+Subject: [PATCH] mtk: mt_wifi: check four-address peers before proxy learning
+
+A four-address frame can name a directly associated station as its
+source. Reject the conflicting frame in ap_rx_pkt_allowed() instead
+of deleting the station entry.
+
+Check the transmitter against the RX peer and require an associated
+client. Allow backhaul authentication before port authorization but
+defer proxy learning until the port is authorized. Skip WDS discovery
+for peers already known as non-WDS stations.
+
+Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
+---
+--- a/mt_wifi/embedded/ap/ap_data.c
++++ b/mt_wifi/embedded/ap/ap_data.c
+@@ -3674,6 +3674,11 @@ INT ap_rx_pkt_allowed(RTMP_ADAPTER *pAd,
+ #if defined(WDS_SUPPORT) || defined(CLIENT_WDS) || defined(A4_CONN)
+ 
+ 	if ((pFmeCtrl->FrDs == 1) && (pFmeCtrl->ToDs == 1)) {
++		if (pEntry && !MAC_ADDR_EQUAL(pEntry->Addr, pRxBlk->Addr2))
++			return FALSE;
++
++		if (pEntry && IS_ENTRY_CLIENT(pEntry) && pEntry->Sst != SST_ASSOC)
++			return FALSE;
+ #ifdef CLIENT_WDS
+ 
+ 		if (pEntry && (!pAd->CommonCfg.bClientWdsDisabled)) {
+@@ -3691,19 +3696,32 @@ INT ap_rx_pkt_allowed(RTMP_ADAPTER *pAd,
+ #endif /* CLIENT_WDS */
+ 
+ #ifdef A4_CONN
+-		if (!pEntry)
+-			pEntry = MacTableLookup(pAd, pRxBlk->Addr2);
+-
+ 		if (pEntry && (IS_ENTRY_A4(pEntry)
+ #ifdef MWDS
+ 			|| ((pFmeCtrl->SubType & 0x08) && RTMPEqualMemory(EAPOL, pRxBlk->pData+LENGTH_802_11_WITH_ADDR4+LENGTH_WMMQOS_H+6, 2))
+ #endif
+ 		) ) {
+-			MAC_TABLE_ENTRY *pMovedEntry = NULL;
++			MAC_TABLE_ENTRY *pClient = NULL;
+ 			UINT16 ProtoType = 0;
+ 			UINT32 ARPSenderIP = 0;
+ 			UCHAR *Pos = (pRxBlk->pData + 12);
+ 			BOOLEAN bTAMatchSA = MAC_ADDR_EQUAL(pEntry->Addr, pRxBlk->Addr4);
++
++			if (!bTAMatchSA) {
++				pClient = MacTableLookup(pAd, pRxBlk->Addr4);
++				if (pClient && IS_ENTRY_CLIENT(pClient) &&
++				    pClient->Sst == SST_ASSOC)
++					return FALSE;
++			}
++
++			if (pAd->tr_ctl.tr_entry[pEntry->tr_tb_idx].PortSecured !=
++			    WPA_802_1X_PORT_SECURED) {
++				if (!bTAMatchSA)
++					return FALSE;
++				RX_BLK_SET_FLAG(pRxBlk, fRX_WDS);
++				return LENGTH_802_11_WITH_ADDR4;
++			}
++
+ #ifdef MWDS
+ 			pEntry->MWDSInfo.Addr4PktNum++;
+ #endif
+@@ -3721,56 +3739,14 @@ INT ap_rx_pkt_allowed(RTMP_ADAPTER *pAd,
+ 				((PUCHAR)pRxBlk->pData)[16],((PUCHAR)pRxBlk->pData)[17]));
+ 			}*/
+ 
+-			ProtoType = OS_NTOHS(*((UINT16 *)Pos));
+-			if (ProtoType == 0x0806) /* ETH_P_ARP */
++			if (pRxBlk->DataSize >= LENGTH_802_3)
++				ProtoType = OS_NTOHS(*((UINT16 *)Pos));
++			if (ProtoType == 0x0806 && pRxBlk->DataSize >= 32) /* ETH_P_ARP */
+ 				NdisCopyMemory(&ARPSenderIP, (Pos + 16), 4);
+ 
+-			/*
+-			   It means this source entry has moved to another one and hidden behind it.
+-			   So delete this source entry!
+-			*/
+-			if (!bTAMatchSA) { /* TA isn't same with SA case*/
+-				pMovedEntry = MacTableLookup(pAd, pRxBlk->Addr4);
+-				if (pMovedEntry
+-#ifdef AIR_MONITOR
+-					&& !IS_ENTRY_MONITOR(pMovedEntry)
+-#endif /* AIR_MONITOR */
+-					&& IS_ENTRY_CLIENT(pMovedEntry)
+-			) {
+-				/*
+-				MTWF_LOG(DBG_CAT_ALL, DBG_SUBCAT_ALL, DBG_LVL_OFF,
+-				("APRxPktAllow: AP found a entry(%02X:%02X:%02X:%02X:%02X:%02X) who has moved to another side! Delete it from MAC table.\n",
+-				PRINT_MAC(pMovedEntry->Addr)));
+-				*/
+-
+-#ifdef WH_EVENT_NOTIFIER
+-				{
+-					EventHdlr pEventHdlrHook = NULL;
+-
+-					pEventHdlrHook = GetEventNotiferHook(WHC_DRVEVNT_STA_LEAVE);
+-					if (pEventHdlrHook && pMovedEntry->wdev)
+-						pEventHdlrHook(pAd, pMovedEntry->wdev, pMovedEntry->Addr, pMovedEntry->wdev->channel);
+-				}
+-#endif /* WH_EVENT_NOTIFIER */
+-#ifdef MAP_R2
+-				if (IS_MAP_ENABLE(pAd) && IS_MAP_R2_ENABLE(pAd))
+-					wapp_handle_sta_disassoc(pAd, pMovedEntry->wcid, REASON_DEAUTH_STA_LEAVING);
+-#endif
+-#ifdef WHNAT_SUPPORT
+-#ifdef CONFIG_FAST_NAT_SUPPORT
+-				if (pAd->CommonCfg.whnat_en && ppe_del_entry_by_mac)
+-					ppe_del_entry_by_mac(pMovedEntry->Addr);
+-#endif
+-#endif
+-				MTWF_DBG(pAd, DBG_CAT_ALL, DBG_SUBCAT_ALL, DBG_LVL_DEBUG,
+-					 "AP found a entry(%02X:%02X:%02X:%02X:%02X:%02X) moved to another dev! Delete it from MAC table.\n",
+-						PRINT_MAC(pMovedEntry->Addr));
+-				mac_entry_delete(pAd, pMovedEntry);
+-			}
+-		}
+ 			a4_proxy_update(pAd, pEntry->func_tb_idx, pEntry->wcid, pRxBlk->Addr4, ARPSenderIP);
+ 		} else {
+-			if (pEntry != NULL) {
++			if (pEntry && IS_ENTRY_CLIENT(pEntry)) {
+ #if defined(CONFIG_BS_SUPPORT) || defined(CONFIG_MAP_SUPPORT)
+ 				if (!IS_MAP_ENABLE(pAd)
+ #if defined(CONFIG_MAP_SUPPORT)
+@@ -3781,7 +3757,7 @@ INT ap_rx_pkt_allowed(RTMP_ADAPTER *pAd,
+ #ifdef MWDS
+ 				if (!pEntry->bSupportMWDS)
+ #endif
+-				pEntry = NULL;
++					return FALSE;
+ 			}
+ 		}
+ #endif /* A4_CONN */
+--- a/mt_wifi/embedded/ap/ap_wds.c
++++ b/mt_wifi/embedded/ap/ap_wds.c
+@@ -650,6 +650,10 @@ MAC_TABLE_ENTRY *FindWdsEntry(
+ 	if (pAd->WdsTab.Mode[pRxBlk->band]) {
+ 		MTWF_DBG(pAd, DBG_CAT_AP, CATAP_WDS, DBG_LVL_INFO, "%s(): Wcid = %d, PhyMode = 0x%x\n", __func__,
+ 			pRxBlk->wcid, pRxBlk->rx_rate.field.MODE);
++		pEntry = MacTableLookup(pAd, pRxBlk->Addr2);
++		if (pEntry && !IS_ENTRY_WDS(pEntry))
++			return NULL;
++
+ 		/* lookup the match wds entry for the incoming packet. */
+ 		pEntry = WdsTableLookupByWcid(pAd, pRxBlk->wcid, pRxBlk->Addr2, TRUE);
+ 

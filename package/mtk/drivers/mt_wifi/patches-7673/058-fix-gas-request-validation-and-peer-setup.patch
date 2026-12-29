@@ -1,0 +1,164 @@
+From: chasey-dev <ellenyoung0912@gmail.com>
+Subject: [PATCH] mtk: mt_wifi: validate GAS requests before replacing a peer
+
+ReceiveGASInitReq() replaces the peer and initializes its timers
+before allocating the query event. If that allocation fails, the
+driver unlinks the new peer without holding the list lock and
+leaves its timers behind.
+
+Validate the query length and allocate the event before replacing
+the peer. If the event allocation fails, the existing peer and its
+timers remain intact. For DPP, check that the advertisement protocol
+element includes the subtype before reading it.
+
+The initial request size, query length and interface checks in
+ReceiveGASInitReq() and the minimum length check in ReceiveGASCBReq()
+are based on a patch from hanwckf.
+
+Link: https://github.com/hanwckf/immortalwrt-mt798x/commit/07a9d298f2bba66b1e274bf4b8b1949d920ad8d1
+Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
+---
+--- a/mt_wifi/embedded/common/gas.c
++++ b/mt_wifi/embedded/common/gas.c
+@@ -424,14 +424,23 @@ VOID ReceiveGASInitReq(
+ 	BOOLEAN IsFound = FALSE;
+ 	PNET_DEV NetDev;
+ 
++	/* Category, action, dialog token, advertisement protocol and query length. */
++	if (Elem->MsgLen < sizeof(HEADER_802_11) + 9 || Elem->MsgLen > sizeof(Elem->Msg))
++		return;
++
+ 	MTWF_DBG(pAd, DBG_CAT_PROTO, CATPROTO_WNM, DBG_LVL_INFO,
+ 		"Addr2 = "MACSTR", Dialog Token = %d\n",
+ 		MAC2STR(GASFrame->Hdr.Addr2), GASFrame->u.GAS_INIT_REQ.DialogToken);
+ 
++	Pos = GASFrame->u.GAS_INIT_REQ.Variable;
++	if (Pos[0] != IE_ADVERTISEMENT_PROTO ||
++	    Pos[1] > Elem->MsgLen - sizeof(HEADER_802_11) - 7)
++		return;
++
+ #ifdef DPP_SUPPORT
+-	if ((GASFrame->u.GAS_INIT_REQ.Variable[GAS_WFA_DPP_Length_Index] > GAS_WFA_DPP_Min_Length) &&
+-		NdisEqualMemory(&GASFrame->u.GAS_INIT_REQ.Variable[GAS_OUI_Index], DPP_OUI, OUI_LEN) &&
+-		GASFrame->u.GAS_INIT_REQ.Variable[GAS_WFA_DPP_Subtype_Index] == WFA_DPP_SUBTYPE) {
++	if (Pos[GAS_WFA_DPP_Length_Index] + 2 > GAS_WFA_DPP_Subtype_Index &&
++	    NdisEqualMemory(&Pos[GAS_OUI_Index], DPP_OUI, OUI_LEN) &&
++	    Pos[GAS_WFA_DPP_Subtype_Index] == WFA_DPP_SUBTYPE) {
+ 		if (pAd->bDppEnable) {
+ 			wext_send_dpp_action_frame(pAd, Elem->wdev, &Elem->Msg[10], Elem->Channel,
+ 						Elem->Msg, Elem->MsgLen, 1);
+@@ -448,23 +457,35 @@ VOID ReceiveGASInitReq(
+ 		pAd->bDppGasInitReqRecived = FALSE;
+ #endif /* DPP_SUPPORT */
+ 
+-	for (APIndex = 0; APIndex < MAX_MBSSID_NUM(pAd); APIndex++) {
++	for (APIndex = 0; APIndex < pAd->ApCfg.BssidNum; APIndex++) {
+ 		/*
+ 		according to 802.11-2012, public action frame may have Wildcard BSSID in addr3,
+ 		use addr1(DA) for searching instead.
+ 		*/
+-		if (MAC_ADDR_EQUAL(GASFrame->Hdr.Addr1, pAd->ApCfg.MBSSID[APIndex].wdev.bssid)) {
++		if (pAd->ApCfg.MBSSID[APIndex].wdev.if_dev &&
++		    MAC_ADDR_EQUAL(GASFrame->Hdr.Addr1, pAd->ApCfg.MBSSID[APIndex].wdev.bssid)) {
+ 			pGASCtrl = &pAd->ApCfg.MBSSID[APIndex].GASCtrl;
+ 			break;
+ 		}
+ 	}
+-	NetDev = pAd->ApCfg.MBSSID[APIndex].wdev.if_dev;
+ 
+ 	if (!pGASCtrl) {
+ 		MTWF_DBG(pAd, DBG_CAT_ALL, DBG_SUBCAT_ALL, DBG_LVL_INFO,
+ 				 "Can not find Peer Control DA="MACSTR"\n", MAC2STR(GASFrame->Hdr.Addr1));
+ 		return;
+ 	}
++	NetDev = pAd->ApCfg.MBSSID[APIndex].wdev.if_dev;
++
++	if (Pos[1] != 2)
++		return;
++	NdisMoveMemory(&VarLen, Pos + 4, 2);
++	VarLen = le2cpu16(VarLen);
++	if (VarLen > Elem->MsgLen - sizeof(HEADER_802_11) - 9)
++		return;
++
++	os_alloc_mem(NULL, (UCHAR **)&Buf, sizeof(*Event) + VarLen);
++	if (!Buf)
++		return;
+ 
+ 	RTMP_SEM_LOCK(&pGASCtrl->GASPeerListLock);
+ 	DlListForEach(GASPeerEntry, &pGASCtrl->GASPeerList, GAS_PEER_ENTRY, List) {
+@@ -498,6 +519,7 @@ VOID ReceiveGASInitReq(
+ 	os_alloc_mem(NULL, (UCHAR **)&GASPeerEntry, sizeof(*GASPeerEntry));
+ 
+ 	if (!GASPeerEntry) {
++		os_free_mem(Buf);
+ 		MTWF_DBG(pAd, DBG_CAT_PROTO, CATPROTO_WNM, DBG_LVL_ERROR, "Not available memory\n");
+ 		return;
+ 	}
+@@ -543,14 +565,6 @@ VOID ReceiveGASInitReq(
+ 	RTMP_SEM_LOCK(&pGASCtrl->GASPeerListLock);
+ 	DlListAddTail(&pGASCtrl->GASPeerList, &GASPeerEntry->List);
+ 	RTMP_SEM_UNLOCK(&pGASCtrl->GASPeerListLock);
+-	NdisMoveMemory(&VarLen, GASFrame->u.GAS_INIT_REQ.Variable + 4, 2);
+-	VarLen = le2cpu16(VarLen);
+-	os_alloc_mem(NULL, (UCHAR **)&Buf, sizeof(*Event) + VarLen);
+-
+-	if (!Buf) {
+-		MTWF_DBG(pAd, DBG_CAT_PROTO, CATPROTO_WNM, DBG_LVL_ERROR, "Not available memory\n");
+-		goto error;
+-	}
+ 
+ 	NdisZeroMemory(Buf, sizeof(*Event) + VarLen);
+ 	Event = (GAS_EVENT_DATA *)Buf;
+@@ -562,15 +576,12 @@ VOID ReceiveGASInitReq(
+ 	Len += 2;
+ 	Event->u.PEER_GAS_REQ_DATA.DialogToken = GASFrame->u.GAS_INIT_REQ.DialogToken;
+ 	Len += 1;
+-	Pos = GASFrame->u.GAS_INIT_REQ.Variable + 3;
+-	Event->u.PEER_GAS_REQ_DATA.AdvertisementProID = *Pos;
+-	GASPeerEntry->AdvertisementProID = *Pos;
++	Event->u.PEER_GAS_REQ_DATA.AdvertisementProID = Pos[3];
++	GASPeerEntry->AdvertisementProID = Pos[3];
+ 	Len += 1;
+-	Pos++;
+-	NdisMoveMemory(&Event->u.PEER_GAS_REQ_DATA.QueryReqLen, Pos, 2);
+-	Event->u.PEER_GAS_REQ_DATA.QueryReqLen = le2cpu16(Event->u.PEER_GAS_REQ_DATA.QueryReqLen);
++	Event->u.PEER_GAS_REQ_DATA.QueryReqLen = VarLen;
+ 	Len += 2;
+-	Pos += 2;
++	Pos += 6;
+ 	if (Event->u.PEER_GAS_REQ_DATA.AdvertisementProID == ACCESS_NETWORK_QUERY_PROTOCOL &&
+ 		!pGASCtrl->ExternalANQPServerTest) {
+ 		/* Send anqp request indication to daemon */
+@@ -585,10 +596,6 @@ VOID ReceiveGASInitReq(
+ 	/* MlmeEnqueue(pAd, GAS_STATE_MACHINE, PEER_GAS_REQ, Len, Buf,0); */
+ 	/* RTMP_MLME_HANDLER(pAd); */
+ 	os_free_mem(Buf);
+-	return;
+-error:
+-	DlListDel(&GASPeerEntry->List);
+-	os_free_mem(GASPeerEntry);
+ }
+ 
+ VOID FreeGasPeerEntryTimers(IN GAS_PEER_ENTRY *GASPeerEntry)
+@@ -828,6 +835,9 @@ VOID ReceiveGASCBReq(
+ 	BOOLEAN IsGASCBReqMore = FALSE;
+ 	BOOLEAN IsFound = FALSE;
+ 
++	if (Elem->MsgLen < sizeof(HEADER_802_11) + 3)
++		return;
++
+ 	MTWF_DBG(pAd, DBG_CAT_PROTO, CATPROTO_WNM, DBG_LVL_INFO,
+ 		"Addr2 = "MACSTR", Dialog Token = %d\n",
+ 		MAC2STR(GASFrame->Hdr.Addr2), GASFrame->u.GAS_CB_REQ.DialogToken);
+@@ -844,8 +854,9 @@ VOID ReceiveGASCBReq(
+ 	}
+ #endif /* DPP_SUPPORT */
+ 
+-	for (APIndex = 0; APIndex < MAX_MBSSID_NUM(pAd); APIndex++) {
+-		if (MAC_ADDR_EQUAL(GASFrame->Hdr.Addr1, pAd->ApCfg.MBSSID[APIndex].wdev.bssid)) {
++	for (APIndex = 0; APIndex < pAd->ApCfg.BssidNum; APIndex++) {
++		if (pAd->ApCfg.MBSSID[APIndex].wdev.if_dev &&
++		    MAC_ADDR_EQUAL(GASFrame->Hdr.Addr1, pAd->ApCfg.MBSSID[APIndex].wdev.bssid)) {
+ 			pGASCtrl = &pAd->ApCfg.MBSSID[APIndex].GASCtrl;
+ 			break;
+ 		}

@@ -1,0 +1,252 @@
+From: chasey-dev <ellenyoung0912@gmail.com>
+Subject: [PATCH] mtk: mt_wifi: keep the last RX fragment until delivery completes
+
+AP and STA receive paths still use metadata from the last fragment
+after de_fragment_data_pkt() replaces the packet. Keep that fragment
+until delivery finishes and stop processing consumed fragments.
+
+Apply the receive size limit to the first fragment as well. Count
+the RX descriptor once and reset the saved length when replacing
+the reassembly buffer.
+
+Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
+---
+--- a/mt_wifi/embedded/ap/ap_data.c
++++ b/mt_wifi/embedded/ap/ap_data.c
+@@ -4265,7 +4265,6 @@ INT ap_ieee_802_3_data_rx(RTMP_ADAPTER *
+ {
+ 	RXINFO_STRUC *pRxInfo = pRxBlk->pRxInfo;
+ 	UCHAR wdev_idx = BSS0;
+-	BOOLEAN bFragment = FALSE;
+ 	FRAME_CONTROL *pFmeCtrl = (FRAME_CONTROL *)pRxBlk->FC;
+ 	struct wifi_dev_ops *ops = wdev->wdev_ops;
+ 	struct tx_rx_ctl *tr_ctl = &pAd->tr_ctl;
+@@ -4445,8 +4444,8 @@ INT ap_ieee_802_3_data_rx(RTMP_ADAPTER *
+ 	}
+ 
+ 	if ((pRxBlk->FN == 0) && (pFmeCtrl->MoreFrag != 0)) {
+-		bFragment = TRUE;
+ 		de_fragment_data_pkt(pAd, pRxBlk);
++		return TRUE;
+ 	}
+ 
+ 	if (pRxInfo->U2M)
+@@ -4524,7 +4523,7 @@ INT ap_ieee_802_11_data_rx(RTMP_ADAPTER
+ {
+ 	RXINFO_STRUC *pRxInfo = pRxBlk->pRxInfo;
+ 	FRAME_CONTROL *pFmeCtrl = (FRAME_CONTROL *)pRxBlk->FC;
+-	BOOLEAN bFragment = FALSE;
++	PNDIS_PACKET pFragment = NULL;
+ 	UCHAR wdev_idx = BSS0;
+ 	UCHAR UserPriority = 0;
+ 	INT hdr_len = LENGTH_802_11;
+@@ -4910,8 +4909,10 @@ INT ap_ieee_802_11_data_rx(RTMP_ADAPTER
+ 	pEntry->freqOffsetValid = TRUE;
+ 
+ 	if ((pRxBlk->FN != 0) || (pFmeCtrl->MoreFrag != 0)) {
+-		bFragment = TRUE;
++		pFragment = pRxBlk->pRxPacket;
+ 		de_fragment_data_pkt(pAd, pRxBlk);
++		if (!pRxBlk->pRxPacket)
++			return TRUE;
+ 	}
+ 
+ 	if (pRxBlk->pRxPacket) {
+@@ -4919,18 +4920,15 @@ INT ap_ieee_802_11_data_rx(RTMP_ADAPTER
+ 			process complete frame which encrypted by TKIP,
+ 			Minus MIC length and calculate the MIC value
+ 		*/
+-		if (bFragment && (pFmeCtrl->Wep) && IS_CIPHER_TKIP_Entry(pEntry)) {
+-			if (pRxBlk->DataSize > 8) {
+-				pRxBlk->DataSize -= 8;
+-			} else {
+-				MTWF_DBG(pAd, DBG_CAT_RX, DBG_SUBCAT_ALL, DBG_LVL_INFO,
+-					"[%s] Minus MIC length fail, pRxBlk->DataSize = %d\n",
+-					__func__, pRxBlk->DataSize);
+-				return FALSE;
++		if (pFragment && pFmeCtrl->Wep && IS_CIPHER_TKIP_Entry(pEntry)) {
++			if (pRxBlk->DataSize <= 8) {
++				RELEASE_NDIS_PACKET(pAd, pRxBlk->pRxPacket, NDIS_STATUS_FAILURE);
++				goto done;
+ 			}
++			pRxBlk->DataSize -= 8;
+ 
+ 			if (rtmp_chk_tkip_mic(pAd, pEntry, pRxBlk) == FALSE)
+-				return TRUE;
++				goto done;
+ 		}
+ 
+ 		pEntry->RxBytes += pRxBlk->MPDUtotalByteCnt;
+@@ -4981,6 +4979,9 @@ INT ap_ieee_802_11_data_rx(RTMP_ADAPTER
+ 
+ 	ops->detect_wmm_traffic(pAd, wdev, pRxBlk->UserPriority, FLAG_IS_INPUT);
+ 
++done:
++	if (pFragment)
++		RELEASE_NDIS_PACKET(pAd, pFragment, NDIS_STATUS_FAILURE);
+ 	return TRUE;
+ }
+ 
+--- a/mt_wifi/embedded/common/cmm_data.c
++++ b/mt_wifi/embedded/common/cmm_data.c
+@@ -4137,7 +4137,7 @@ VOID de_fragment_data_pkt(RTMP_ADAPTER *
+ 	PNDIS_PACKET pRetPacket = NULL;
+ 	UCHAR *pFragBuffer = NULL;
+ 	BOOLEAN bReassDone = FALSE;
+-	UCHAR HeaderRoom = 0;
++	UINT HeaderRoom = 0;
+ 	RXWI_STRUC *pRxWI = pRxBlk->pRxWI;
+ 	struct _RTMP_CHIP_CAP *cap = hc_get_chip_cap(pAd->hdev_ctrl);
+ 	UINT8 RXWISize = cap->RXWISize;
+@@ -4148,7 +4148,10 @@ VOID de_fragment_data_pkt(RTMP_ADAPTER *
+ 		RXWISize = 0;
+ 
+ #endif /* MT_MAC */
+-	HeaderRoom = pData - pRxBlk->FC;
++#ifdef HDR_TRANS_RX_SUPPORT
++	if (!RX_BLK_TEST_FLAG(pRxBlk, fRX_HDR_TRANS))
++#endif /* HDR_TRANS_RX_SUPPORT */
++		HeaderRoom = pData - pRxBlk->FC;
+ 
+ 	MTWF_DBG(pAd, DBG_CAT_RX, DBG_SUBCAT_ALL, DBG_LVL_INFO, "de_fragment_data_pkt: SN:%d,"
+ 		"FN:%d,PN:%llu, sec_mode: %d, cm:%d \n",
+@@ -4160,12 +4163,16 @@ VOID de_fragment_data_pkt(RTMP_ADAPTER *
+ 		/* Frag. Number is 0 : First frag or only one pkt*/
+ 		/* the first pkt of fragment, record it.*/
+ 		if (FC->MoreFrag && pAd->FragFrame.pFragPacket) {
++			if (HeaderRoom > MAX_FRAME_SIZE || DataSize > MAX_FRAME_SIZE - HeaderRoom) {
++				RESET_FRAGFRAME(pAd->FragFrame);
++				goto done;
++			}
+ 			pFragBuffer = GET_OS_PKT_DATAPTR(pAd->FragFrame.pFragPacket);
+ #ifdef HDR_TRANS_RX_SUPPORT
+ 			if (RX_BLK_TEST_FLAG(pRxBlk, fRX_HDR_TRANS)) {
+ 				pAd->FragFrame.RxSize = DataSize + RXWISize;
+ 				NdisMoveMemory(pFragBuffer, pRxWI, RXWISize);
+-				NdisMoveMemory(pFragBuffer + RXWISize, pData, pAd->FragFrame.RxSize);
++				NdisMoveMemory(pFragBuffer + RXWISize, pData, DataSize);
+ 				pAd->FragFrame.Header_802_3 = TRUE;
+ 			} else
+ #endif /* HDR_TRANS_RX_SUPPORT */
+@@ -4217,7 +4224,10 @@ VOID de_fragment_data_pkt(RTMP_ADAPTER *
+ 			}
+ #endif
+ 		/*Middle & End of fragment*/
+-		if ((pRxBlk->SN != pAd->FragFrame.Sequence) ||
++		if (!pAd->FragFrame.RxSize || pRxBlk->wcid != pAd->FragFrame.wcid ||
++			(!pAd->FragFrame.Header_802_3 &&
++			 (ULONG)HeaderRoom + RXWISize > pAd->FragFrame.RxSize) ||
++			(pRxBlk->SN != pAd->FragFrame.Sequence) ||
+ 			(pRxBlk->FN != (pAd->FragFrame.LastFrag + 1)) ||
+ 			((pAd->FragFrame.sec_on) && (pAd->FragFrame.sec_mode == pRxBlk->sec_mode) &&
+ 			((pRxBlk->CCMP_PN != (pAd->FragFrame.LastPN + 1))
+@@ -4255,7 +4265,8 @@ VOID de_fragment_data_pkt(RTMP_ADAPTER *
+ 
+ 		/* Broadcom AP(BCM94704AGR) will send out LLC in fragment's packet, LLC only can accpet at first fragment.*/
+ 		/* In this case, we will drop it.*/
+-		if (NdisEqualMemory(pData, SNAP_802_1H, sizeof(SNAP_802_1H))) {
++		if (DataSize >= sizeof(SNAP_802_1H) &&
++			NdisEqualMemory(pData, SNAP_802_1H, sizeof(SNAP_802_1H))) {
+ 			MTWF_DBG(pAd, DBG_CAT_RX, DBG_SUBCAT_ALL, DBG_LVL_ERROR, "Find another LLC at Middle or End fragment(SN=%d, Frag=%d)\n", pRxBlk->SN, pRxBlk->FN);
+ 			goto done;
+ 		}
+@@ -4273,12 +4284,7 @@ VOID de_fragment_data_pkt(RTMP_ADAPTER *
+ 	}
+ 
+ done:
+-	/* always release rx fragmented packet*/
+-	RELEASE_NDIS_PACKET(pAd, pRxBlk->pRxPacket, NDIS_STATUS_FAILURE);
+-	pRxBlk->pRxPacket = NULL;
+-
+-	/* return defragmented packet if packet is reassembled completely*/
+-	/* otherwise return NULL*/
++	/* Pass the completed packet to the caller through pRxBlk->pRxPacket. */
+ 	if (bReassDone) {
+ 		PNDIS_PACKET pNewFragPacket;
+ 		/* allocate a new packet buffer for fragment*/
+@@ -4320,9 +4326,15 @@ done:
+ 
+ #endif /* HDR_TRANS_RX_SUPPORT */
+ 			pAd->FragFrame.pFragPacket = pNewFragPacket;
+-		} else
+ 			RESET_FRAGFRAME(pAd->FragFrame);
++			/* The caller still needs the last fragment's header. */
++			return;
++		}
++		RESET_FRAGFRAME(pAd->FragFrame);
+ 	}
++
++	RELEASE_NDIS_PACKET(pAd, pRxBlk->pRxPacket, NDIS_STATUS_FAILURE);
++	pRxBlk->pRxPacket = NULL;
+ }
+ 
+ 
+--- a/mt_wifi/embedded/sta/sta_data.c
++++ b/mt_wifi/embedded/sta/sta_data.c
+@@ -453,7 +453,6 @@ INT sta_ieee_802_3_data_rx(RTMP_ADAPTER
+ {
+ 	RXINFO_STRUC *pRxInfo = pRxBlk->pRxInfo;
+ 	UCHAR wdev_idx = BSS0;
+-	BOOLEAN bFragment = FALSE;
+ 	FRAME_CONTROL *pFmeCtrl = (FRAME_CONTROL *)pRxBlk->FC;
+ 	struct wifi_dev_ops *ops = wdev->wdev_ops;
+ 	struct tx_rx_ctl *tr_ctl = &pAd->tr_ctl;
+@@ -510,8 +509,8 @@ INT sta_ieee_802_3_data_rx(RTMP_ADAPTER
+ 	}
+ 
+ 	if ((pRxBlk->FN == 0) && (pFmeCtrl->MoreFrag != 0)) {
+-		bFragment = TRUE;
+ 		de_fragment_data_pkt(pAd, pRxBlk);
++		return TRUE;
+ 	}
+ 
+ 	if (pRxInfo->U2M)
+@@ -532,7 +531,7 @@ INT sta_ieee_802_11_data_rx(RTMP_ADAPTER
+ {
+ 	RXINFO_STRUC *pRxInfo = pRxBlk->pRxInfo;
+ 	FRAME_CONTROL *pFmeCtrl = (FRAME_CONTROL *)pRxBlk->FC;
+-	BOOLEAN bFragment = FALSE;
++	PNDIS_PACKET pFragment = NULL;
+ 	UCHAR wdev_idx = BSS0;
+ 	UCHAR UserPriority = 0;
+ 	INT hdr_len = LENGTH_802_11;
+@@ -853,8 +852,10 @@ INT sta_ieee_802_11_data_rx(RTMP_ADAPTER
+ 	pEntry->freqOffsetValid = TRUE;
+ 
+ 	if ((pRxBlk->FN != 0) || (pFmeCtrl->MoreFrag != 0)) {
+-		bFragment = TRUE;
++		pFragment = pRxBlk->pRxPacket;
+ 		de_fragment_data_pkt(pAd, pRxBlk);
++		if (!pRxBlk->pRxPacket)
++			return TRUE;
+ 	}
+ 
+ 	if (pRxBlk->pRxPacket) {
+@@ -862,11 +863,15 @@ INT sta_ieee_802_11_data_rx(RTMP_ADAPTER
+ 		 *	process complete frame which encrypted by TKIP,
+ 		 *	Minus MIC length and calculate the MIC value
+ 		 */
+-		if (bFragment && (pFmeCtrl->Wep) && IS_CIPHER_TKIP_Entry(pEntry)) {
++		if (pFragment && pFmeCtrl->Wep && IS_CIPHER_TKIP_Entry(pEntry)) {
++			if (pRxBlk->DataSize <= 8) {
++				RELEASE_NDIS_PACKET(pAd, pRxBlk->pRxPacket, NDIS_STATUS_FAILURE);
++				goto done;
++			}
+ 			pRxBlk->DataSize -= 8;
+ 
+ 			if (rtmp_chk_tkip_mic(pAd, pEntry, pRxBlk) == FALSE)
+-				return TRUE;
++				goto done;
+ 		}
+ #ifdef TR181_SUPPORT
+ 		pAd->WlanCounters[bandIdx].RxTotByteCount.QuadPart += pRxBlk->MPDUtotalByteCnt;
+@@ -885,6 +890,9 @@ INT sta_ieee_802_11_data_rx(RTMP_ADAPTER
+ 			rx_data_frm_announce(pAd, pEntry, pRxBlk, wdev);
+ 	}
+ 
++done:
++	if (pFragment)
++		RELEASE_NDIS_PACKET(pAd, pFragment, NDIS_STATUS_FAILURE);
+ 	return TRUE;
+ }
+ 

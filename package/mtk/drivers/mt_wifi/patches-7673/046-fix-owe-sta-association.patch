@@ -1,0 +1,355 @@
+From: chasey-dev <ellenyoung0912@gmail.com>
+Subject: [PATCH] mtk: mt_wifi: propagate OWE association failures on STA and APCLI
+
+STA and APCLI handle the OWE response separately and can report
+success even when key derivation fails. An AP can also omit the
+requested PMKID and send a new DH element instead.
+
+Use the cached PMKSA only when the AP confirms the requested PMKID.
+Share the response checks and drop the old cache entry only after
+a fresh exchange succeeds. Pass request construction and response
+processing errors to the association state machine.
+
+Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
+---
+--- a/mt_wifi/embedded/fsm/sta_mgmt_assoc.c
++++ b/mt_wifi/embedded/fsm/sta_mgmt_assoc.c
+@@ -307,6 +307,49 @@ static VOID ApCliAssocPostProc(
+ #endif /* DOT11_VHT_AC */
+ }
+ 
++#ifdef CONFIG_OWE_SUPPORT
++static USHORT sta_process_owe_rsp(RTMP_ADAPTER *ad, MAC_TABLE_ENTRY *entry,
++				  IE_LISTS *ies, PSTA_ADMIN_CONFIG sta)
++{
++	struct wifi_dev *wdev = entry->wdev;
++	struct _SECURITY_CONFIG *sec = &entry->SecConfig;
++	UINT32 akm = 0;
++	UINT8 count = 0;
++	UCHAR *pmkid;
++	INT idx;
++	USHORT status;
++
++	SET_AKM_OWE(akm);
++	pmkid = WPA_ExtractSuiteFromRSNIE(ies->RSN_IE, ies->RSNIE_Len, PMKID_LIST, &count);
++	idx = sta_search_pmkid_cache(ad, entry->Addr, wdev->func_idx, wdev, akm,
++				     sta->MlmeAux.Ssid, sta->MlmeAux.SsidLen);
++
++	/*
++	 * STA stored the PMKID when it sent the association request.
++	 * No need to restore it again if the AP confirms the same PMKID.
++	 */
++	if (idx != INVALID_PMKID_IDX && pmkid && is_pmkid_cache_in_sec_config(sec) &&
++	    RTMPEqualMemory(pmkid, sec->pmkid, LEN_PMKID))
++		return MLME_SUCCESS;
++
++	/*
++	 * Maxlinear AP omits the PMKID in the association response in
++	 * HE-5.75.1_6G. Drop the cached PMKSA after a fresh ECDH exchange.
++	 */
++	status = process_ecdh_element(ad, entry, &ies->ecdh_ie, ies->ecdh_ie.length,
++				      SUBTYPE_ASSOC_RSP);
++	if (status != MLME_SUCCESS) {
++		deinit_owe_group(&sec->owe);
++		return status;
++	}
++	store_pmkid_cache_in_sec_config(ad, entry, INVALID_PMKID_IDX);
++	if (idx != INVALID_PMKID_IDX)
++		sta_delete_pmkid_cache(ad, entry->Addr, wdev->func_idx, wdev, akm,
++				       sta->MlmeAux.Ssid, sta->MlmeAux.SsidLen);
++	return MLME_SUCCESS;
++}
++#endif /* CONFIG_OWE_SUPPORT */
++
+ /*
+ 	==========================================================================
+ 	Description:
+@@ -320,7 +363,7 @@ static VOID ApCliAssocPostProc(
+ 
+ 
+ 
+-VOID sta_assoc_post_proc(
++static USHORT sta_assoc_post_proc(
+ 	IN PRTMP_ADAPTER pAd,
+ 	IN PUCHAR pAddr2,
+ 	IN USHORT CapabilityInfo,
+@@ -338,7 +381,7 @@ VOID sta_assoc_post_proc(
+ 	struct legacy_rate *rate = &cmm_ies->rate;
+ 
+ 	if (!pEntry)
+-		return;
++		return MLME_UNSPECIFY_FAIL;
+ 
+ 	wdev = pEntry->wdev;
+ 	pStaCfg = GetStaCfgByWdev(pAd, wdev);
+@@ -347,7 +390,7 @@ VOID sta_assoc_post_proc(
+ 	ASSERT(pStaCfg);
+ 
+ 	if (!pStaCfg)
+-		return;
++		return MLME_UNSPECIFY_FAIL;
+ 
+ 	pStaCfg->MlmeAux.BssType = BSS_INFRA;
+ 	pStaCfg->MlmeAux.Aid = Aid;
+@@ -426,61 +469,8 @@ VOID sta_assoc_post_proc(
+ 			hex_dump("RSN_IE", pEntry->RSN_IE, pEntry->RSNIE_Len);
+ 
+ #ifdef CONFIG_OWE_SUPPORT
+-		if (IS_AKM_OWE(wdev->SecConfig.AKMMap)) {
+-			BOOLEAN need_process_ecdh_ie = FALSE;
+-			UINT8 *pmkid = NULL;
+-			UINT8 pmkid_count = 0;
+-
+-			pmkid = WPA_ExtractSuiteFromRSNIE(ie_list->RSN_IE,
+-								ie_list->RSNIE_Len,
+-								PMKID_LIST,
+-								&pmkid_count);
+-			if (pmkid != NULL) {
+-				INT idx;
+-				BOOLEAN FoundPMK = FALSE;
+-
+-				/*	Search chched PMKID, append it if existed */
+-				for (idx = 0; idx < PMKID_NO; idx++) {
+-					if (NdisEqualMemory(pAddr2, &pStaCfg->SavedPMK[idx].BSSID, 6)) {
+-						FoundPMK = TRUE;
+-						break;
+-					}
+-				}
+-
+-				if (FoundPMK == FALSE) {
+-					need_process_ecdh_ie = TRUE;
+-					MTWF_DBG(pAd, DBG_CAT_AP,
+-						 DBG_SUBCAT_ALL,
+-						 DBG_LVL_ERROR,
+-						 "cannot find match PMKID\n");
+-				} else if ((pEntry->SecConfig.pmkid) &&
+-					  ((RTMPEqualMemory(pmkid, pEntry->SecConfig.pmkid, LEN_PMKID)) != 0)) {
+-					/*
+-					 * if STA would like to use PMK CACHE,
+-					 * it stored the PMKID in assoc req stage already.
+-					 * no need to restore it again here.
+-					 */
+-					MTWF_DBG(pAd, DBG_CAT_AP,
+-						 DBG_SUBCAT_ALL,
+-						 DBG_LVL_ERROR,
+-						 "PMKID doesn't match STA sent\n");
+-					need_process_ecdh_ie = TRUE;
+-				}
+-			} else
+-				need_process_ecdh_ie = TRUE;
+-
+-			if (need_process_ecdh_ie == TRUE) {
+-				MTWF_DBG(pAd, DBG_CAT_AP,
+-					 DBG_SUBCAT_ALL,
+-					 DBG_LVL_INFO,
+-					"%s: do normal ECDH procedure\n", __func__);
+-				process_ecdh_element(pAd,
+-						pEntry,
+-						(EXT_ECDH_PARAMETER_IE *)&ie_list->ecdh_ie,
+-						ie_list->ecdh_ie.length,
+-						SUBTYPE_ASSOC_RSP);
+-			}
+-		}
++		if (IS_AKM_OWE(wdev->SecConfig.AKMMap))
++			return sta_process_owe_rsp(pAd, pEntry, ie_list, pStaCfg);
+ #endif /*CONFIG_OWE_SUPPORT*/
+ 	} else {
+ 		/* Init variable */
+@@ -548,6 +538,7 @@ VOID sta_assoc_post_proc(
+ 		else
+ 			hex_dump("RSN_IE", pEntry->RSN_IE, pEntry->RSNIE_Len);
+ 	}
++	return MLME_SUCCESS;
+ }
+ 
+ static BOOLEAN sta_block_checker(struct wifi_dev *wdev)
+@@ -1687,15 +1678,21 @@ static VOID sta_mlme_assoc_req_action(
+ 		) {
+ 			OWE_INFO *owe = &pAPEntry->SecConfig.owe;
+ 			UCHAR group = pStaCfg->curr_owe_group;
++			INT dh_len = 0;
++
++			deinit_owe_group(owe);
+ 			owe->last_try_group = group;
+-			if (init_owe_group(owe, group) == 0) {
+-				MTWF_DBG(pAd, DBG_CAT_SEC, CATSEC_OWE, DBG_LVL_ERROR,
+-					"init_owe_group failed. shall not happen!\n");
++			if (init_owe_group(owe, group))
++				dh_len = build_owe_dh_ie(pAd, pAPEntry,
++							 pOutBuffer + FrameLen, group);
++			if (!dh_len) {
++				deinit_owe_group(owe);
+ 				MlmeFreeMemory(pOutBuffer);
++				cntl_auth_assoc_conf(wdev, CNTL_MLME_ASSOC_CONF,
++						     MLME_FAIL_NO_RESOURCE);
+ 				return;
+ 			}
+-
+-			FrameLen +=  build_owe_dh_ie(pAd, pAPEntry, (UCHAR *)(pOutBuffer + FrameLen), group);
++			FrameLen += dh_len;
+ 			ie_info.frame_buf = (UCHAR *)(pOutBuffer + FrameLen);
+ 		}
+ #endif /*CONFIG_OWE_SUPPORT*/
+@@ -2371,77 +2368,11 @@ static VOID sta_peer_assoc_rsp_action(
+ 										   &EdcaParm, ie_list, pEntry);
+ 						pStaCfg->MlmeAux.Aid = Aid;
+ #ifdef CONFIG_OWE_SUPPORT
+-						if (IS_AKM_OWE(wdev->SecConfig.AKMMap)) {
+-							BOOLEAN need_process_ecdh_ie = FALSE;
+-							UINT8 *pmkid = NULL;
+-							UINT8 pmkid_count = 0;
+-							UINT32 sec_akm = 0;
+-							INT idx;
+-
+-							SET_AKM_OWE(sec_akm);
+-
+-							pmkid = WPA_ExtractSuiteFromRSNIE(ie_list->RSN_IE,
+-											ie_list->RSNIE_Len,
+-											PMKID_LIST,
+-											&pmkid_count);
+-								if (pmkid != NULL) {
+-									BOOLEAN FoundPMK = FALSE;
+-
+-									/*  Search cached PMKID, append it if existed */
+-									idx = sta_search_pmkid_cache(pAd, Addr2, wdev->func_idx, wdev,
+-									sec_akm, pStaCfg->MlmeAux.Ssid, pStaCfg->MlmeAux.SsidLen);
+-
+-									if (idx != INVALID_PMKID_IDX)
+-										FoundPMK = TRUE;
+-
+-									if (FoundPMK == FALSE) {
+-										need_process_ecdh_ie = TRUE;
+-										MTWF_DBG(pAd, DBG_CAT_AP,
+-														DBG_SUBCAT_ALL,
+-														DBG_LVL_ERROR,
+-														"cannot find match PMKID\n");
+-									} else if ((pEntry->SecConfig.pmkid) &&
+-												((RTMPEqualMemory(pmkid, pEntry->SecConfig.pmkid, LEN_PMKID)) != 0)) {
+-											/*
+-											 * if STA would like to use PMK CACHE,
+-											 * it stored the PMKID in assoc req stage already.
+-											 * no need to restore it again here.
+-											 */
+-											MTWF_DBG(pAd, DBG_CAT_AP,
+-															DBG_SUBCAT_ALL,
+-															DBG_LVL_ERROR,
+-															"PMKID doesn't match STA sent\n");
+-											need_process_ecdh_ie = TRUE;
+-									}
+-								} else
+-										need_process_ecdh_ie = TRUE;
+-
+-								if (need_process_ecdh_ie == TRUE) {
+-									/*
+-									 *  Fix IOT issue with Maxlinear AP in HE-5.75.1_6G. Maxlinear
+-									 *	AP does't not carry pmkid in RSNIE in association response,
+-									 *	so delete pmkid_cache here to solve connecting issue with
+-									 *  Maxlinear AP.
+-									 */
+-									idx = sta_search_pmkid_cache(pAd, Addr2, wdev->func_idx, wdev,
+-										sec_akm, pStaCfg->MlmeAux.Ssid, pStaCfg->MlmeAux.SsidLen);
+-									if (idx != INVALID_PMKID_IDX) {
+-										sta_delete_pmkid_cache(pAd, Addr2, wdev->func_idx, wdev,
+-											sec_akm, pStaCfg->MlmeAux.Ssid, pStaCfg->MlmeAux.SsidLen);
+-									}
+-
+-									MTWF_DBG(pAd, DBG_CAT_AP,
+-													DBG_SUBCAT_ALL,
+-													DBG_LVL_INFO,
+-													"%s: do normal ECDH procedure\n", __func__);
+-/* XXX: TRACE_NM: Should we process this during EAPOL-1_of_4 handling */
+-									process_ecdh_element(pAd,
+-													pEntry,
+-													(EXT_ECDH_PARAMETER_IE *)&ie_list->ecdh_ie,
+-													ie_list->ecdh_ie.length,
+-													SUBTYPE_ASSOC_RSP);
+-								}
+-						}
++					if (IS_AKM_OWE(wdev->SecConfig.AKMMap))
++						Status = sta_process_owe_rsp(pAd, pEntry,
++							ie_list, pStaCfg);
++					if (Status != MLME_SUCCESS)
++						goto assoc_done;
+ #endif /*CONFIG_OWE_SUPPORT*/
+ #ifdef DOT11_VHT_AC
+ 						RTMPZeroMemory(&pStaCfg->MlmeAux.vht_cap, sizeof(VHT_CAP_IE));
+@@ -2493,8 +2424,11 @@ static VOID sta_peer_assoc_rsp_action(
+ 				} else if (wdev->wdev_type == WDEV_TYPE_STA) {
+ 					op_mode = OPMODE_STA;
+ 					/* go to procedure listed on page 376 */
+-					sta_assoc_post_proc(pAd, Addr2, CapabilityInfo, Aid,
+-										&EdcaParm, ie_list, pEntry);
++					Status = sta_assoc_post_proc(pAd, Addr2,
++						CapabilityInfo, Aid, &EdcaParm,
++						ie_list, pEntry);
++					if (Status != MLME_SUCCESS)
++						goto assoc_done;
+ 				}
+ 
+ 				if (EdcaParm.bValid && wdev->bWmmCapable)
+@@ -2597,6 +2531,7 @@ static VOID sta_peer_assoc_rsp_action(
+ 					}
+ #endif
+ 			}
++assoc_done:
+ 			assoc_fsm_state_transition(Elem->wdev, ASSOC_IDLE);
+ 			cntl_auth_assoc_conf(Elem->wdev,  CNTL_MLME_ASSOC_CONF, Status);
+ 
+@@ -2784,8 +2719,11 @@ static VOID sta_peer_reassoc_rsp_action(
+ 				}
+ #endif
+ 				/* go to procedure listed on page 376 */
+-				sta_assoc_post_proc(pAd, Addr2, CapabilityInfo, Aid,
+-									&EdcaParm, ie_list, pEntry);
++				Status = sta_assoc_post_proc(pAd, Addr2,
++					CapabilityInfo, Aid, &EdcaParm,
++					ie_list, pEntry);
++				if (Status != MLME_SUCCESS)
++					goto reassoc_done;
+ 				StaUpdateMacTableEntry(pAd,
+ 									   pEntry,
+ 									   MaxSupportedRateIn500Kbps,
+@@ -2838,6 +2776,7 @@ static VOID sta_peer_reassoc_rsp_action(
+ #endif /* NATIVE_WPA_SUPPLICANT_SUPPORT */
+ 			}
+ 
++reassoc_done:
+ 			/* CkipFlag is no use for reassociate */
+ 			assoc_fsm_state_transition(wdev, ASSOC_IDLE);
+ 			cntl_auth_assoc_conf(wdev, CNTL_MLME_REASSOC_CONF, Status);
+--- a/mt_wifi/embedded/sta/sanity.c
++++ b/mt_wifi/embedded/sta/sanity.c
+@@ -419,6 +419,9 @@ BOOLEAN PeerAssocRspSanity(
+ 		{
+ 			/*parse EXTENSION EID*/
+ 			UCHAR *extension_id = (UCHAR *)pEid + 2;
++
++			if (!pEid->Len)
++				break;
+ #ifdef DOT11_HE_AX
+ 			parse_he_assoc_rsp_ies((UINT8 *)pEid, ie_list);
+ #endif
+@@ -426,21 +429,9 @@ BOOLEAN PeerAssocRspSanity(
+ 			case IE_EXTENSION_ID_ECDH:
+ #ifdef CONFIG_OWE_SUPPORT
+ 			{
+-				UCHAR *ext_ie_length = (UCHAR *)pEid + 1;
+-				if (*ext_ie_length <= 3) {
+-					MTWF_DBG(NULL, DBG_CAT_CLIENT, DBG_SUBCAT_ALL, DBG_LVL_DEBUG,
+-					"Ivalid value(*ext_ie_length=%d), drop!\n", *ext_ie_length);
++				if (pEid->Len <= 3 || pEid->Len > sizeof(ie_list->ecdh_ie) - 2)
+ 					break;
+-				}
+-				os_zero_mem(ie_list->ecdh_ie.public_key, *ext_ie_length-3);
+-				ie_list->ecdh_ie.ext_ie_id = IE_WLAN_EXTENSION;
+-				ie_list->ecdh_ie.length = pEid->Len;
+-				if (pEid->Len <= (1 + 2 + sizeof(ie_list->ecdh_ie.public_key)))
+-					NdisMoveMemory(&ie_list->ecdh_ie.ext_id_ecdh, pEid->Octet, pEid->Len);
+-				else
+-					MTWF_DBG(NULL, DBG_CAT_CLIENT, DBG_SUBCAT_ALL, DBG_LVL_ERROR,
+-					"No enough buffer size for ecdh_ie.ext_id_ecdh!\n");
+-
++				NdisMoveMemory(&ie_list->ecdh_ie, pEid, pEid->Len + 2);
+ 			}
+ #endif /*CONFIG_OWE_SUPPORT*/
+ 				break;

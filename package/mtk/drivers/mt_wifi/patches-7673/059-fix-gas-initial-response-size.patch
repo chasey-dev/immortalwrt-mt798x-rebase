@@ -1,0 +1,29 @@
+From: chasey-dev <ellenyoung0912@gmail.com>
+Subject: [PATCH] mtk: mt_wifi: reserve space for fixed GAS initial response fields
+
+SendGASRsp() reserves space for the advertisement protocol element
+and query response length only for ANQP. It writes both fields even
+when reporting an unsupported protocol.
+
+Include these six bytes in every GAS initial response allocation.
+
+Taken from the mt_wifi patch posted by hanwckf.
+
+Link: https://github.com/hanwckf/immortalwrt-mt798x/commit/07a9d298f2bba66b1e274bf4b8b1949d920ad8d1
+Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
+---
+--- a/mt_wifi/embedded/common/gas.c
++++ b/mt_wifi/embedded/common/gas.c
+@@ -204,10 +204,8 @@ VOID SendGASRsp(
+ 	if (bPeerFound == FALSE)
+ 		return;
+ 
+-	if (Event->u.GAS_RSP_DATA.AdvertisementProID == ACCESS_NETWORK_QUERY_PROTOCOL) {
+-		/* Advertisement protocol element + Query response length field */
+-		VarLen += 6;
+-	}
++	/* Advertisement protocol element + Query response length field */
++	VarLen += 6;
+ 
+ 	if (Event->EventType == GAS_RSP && Event->u.GAS_RSP_DATA.QueryRspLen > pGASCtrl->MMPDUSize) {
+ 		MTWF_DBG(pAd, DBG_CAT_PROTO, CATPROTO_WNM, DBG_LVL_WARN, "Data is too big\n");

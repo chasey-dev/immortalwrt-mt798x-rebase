@@ -1,0 +1,344 @@
+From: chasey-dev <ellenyoung0912@gmail.com>
+Subject: [PATCH] mtk: mt_wifi: check SAE state before accepting an association
+
+An SAE instance can survive an earlier authentication attempt.
+Looking up the peer address alone can therefore select an instance
+that does not belong to the current exchange.
+
+For a new SAE exchange, require an accepted instance with the same
+PMK as the station entry. Clear the authentication flag when the
+handshake completes or the station changes authentication methods.
+
+For a cached association, check the PMKSA type and lifetime. Copy
+the PMK and PMKID into the station entry so replacing the cache
+entry cannot change the key used during the handshake.
+
+Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
+---
+--- a/mt_wifi/embedded/ap/ap_sec.c
++++ b/mt_wifi/embedded/ap/ap_sec.c
+@@ -1209,6 +1209,7 @@ INT RTMPAddPMKIDCache(
+ 		}
+ 	}
+ 
++	pPMKIDCache->BSSIDInfo[CacheIdx].is_sae = FALSE;
+ 	pPMKIDCache->BSSIDInfo[CacheIdx].Valid = TRUE;
+ 	pPMKIDCache->BSSIDInfo[CacheIdx].Mbssidx = apidx;
+ 	pPMKIDCache->BSSIDInfo[CacheIdx].is_ft = is_ft;
+@@ -1347,6 +1348,9 @@ UCHAR is_rsne_pmkid_cache_match(
+ 
+ 	if (pmkid != NULL) {
+ 		*cacheidx = RTMPValidatePMKIDCache(pmkid_cache, apidx, addr, pmkid);
++		/* SAE associations validate and select their own PMKSA. */
++		if (*cacheidx != INVALID_PMKID_IDX && pmkid_cache->BSSIDInfo[*cacheidx].is_sae)
++			*cacheidx = INVALID_PMKID_IDX;
+ 		return TRUE;
+ 	}
+ 	return FALSE;
+--- a/mt_wifi/embedded/fsm/ap_mgmt_auth.c
++++ b/mt_wifi/embedded/fsm/ap_mgmt_auth.c
+@@ -1018,6 +1018,9 @@ VOID ap_peer_auth_req_at_idle_action(RTM
+ 				if (result == MLME_SUCCESS) {
+ 					NdisMoveMemory(&pEntry->MdIeInfo, &pAuth_info->FtInfo.MdIeInfo,
+ 						sizeof(FT_MDIE_INFO));
++#ifdef DOT11_SAE_SUPPORT
++					pEntry->SecConfig.sae_authenticated = FALSE;
++#endif /* DOT11_SAE_SUPPORT */
+ 					pEntry->AuthState = AS_AUTH_OPEN;
+ 					/*According to specific, if it already in SST_ASSOC, it can not go back */
+ 					if (pEntry->Sst != SST_ASSOC)
+@@ -1179,17 +1182,19 @@ VOID ap_peer_auth_req_at_idle_action(RTM
+ 				 * it can not go back */
+ 				if (pEntry->Sst != SST_ASSOC)
+ 					pEntry->Sst = SST_AUTH;
++				pEntry->SecConfig.sae_authenticated = TRUE;
+ 				pEntry->SecConfig.sae_conn_type = sae_conn_type;
+ 				pEntry->SecConfig.sae_cap.gen_pwe_method = pMbss->wdev.SecConfig.sae_cap.gen_pwe_method;
+ 				if (sae_get_pmk_cache(&pAd->SaeCfg, pAuth_info->addr1,
+ 							pAuth_info->addr2, pmkid, NULL)) {
+-					RTMPAddPMKIDCache(&pAd->ApCfg.PMKIDCache,
+-							  apidx,
+-							  pEntry->Addr,
+-							  pmkid,
+-							  pmk,
+-							  FALSE,
+-							  LEN_PMK);
++					INT idx;
++
++					idx = RTMPAddPMKIDCache(&pAd->ApCfg.PMKIDCache,
++						apidx, pEntry->Addr, pmkid, pmk,
++						FALSE, LEN_PMK);
++
++					if (idx != INVALID_PMKID_IDX)
++						pAd->ApCfg.PMKIDCache.BSSIDInfo[idx].is_sae = TRUE;
+ 					MTWF_DBG(pAd, DBG_CAT_SEC, CATSEC_SAE, DBG_LVL_INFO,
+ 						 "WPA3PSK(SAE):("MACSTR")Calc PMKID="MACSTR"\n",
+ 						 MAC2STR(pEntry->Addr), MAC2STR(pmkid));
+@@ -1294,17 +1299,19 @@ VOID ap_peer_auth_req_at_idle_action(RTM
+ 				/*According to specific, if it already in SST_ASSOC, it can not go back */
+ 				if (pEntry->Sst != SST_ASSOC)
+ 					pEntry->Sst = SST_AUTH;
++				pEntry->SecConfig.sae_authenticated = TRUE;
+ 				pEntry->SecConfig.sae_conn_type = sae_conn_type;
+ 				pEntry->SecConfig.sae_cap.gen_pwe_method = pMbss->wdev.SecConfig.sae_cap.gen_pwe_method;
+ 				if (sae_get_pmk_cache(&pAd->SaeCfg, pAuth_info->addr1,
+ 							pAuth_info->addr2, pmkid, NULL)) {
+-					RTMPAddPMKIDCache(&pAd->ApCfg.PMKIDCache,
+-							  apidx,
+-							  pEntry->Addr,
+-							  pmkid,
+-							  pmk,
+-							  FALSE,
+-							  LEN_PMK);
++					INT idx;
++
++					idx = RTMPAddPMKIDCache(&pAd->ApCfg.PMKIDCache,
++						apidx, pEntry->Addr, pmkid, pmk,
++						FALSE, LEN_PMK);
++
++					if (idx != INVALID_PMKID_IDX)
++						pAd->ApCfg.PMKIDCache.BSSIDInfo[idx].is_sae = TRUE;
+ 					MTWF_DBG(pAd, DBG_CAT_SEC, CATSEC_SAE, DBG_LVL_INFO,
+ 						 "WPA3PSK(SAE):("MACSTR")Calc PMKID="MACSTR"\n",
+ 						 MAC2STR(pEntry->Addr), MAC2STR(pmkid));
+@@ -1391,6 +1398,9 @@ VOID ap_peer_auth_req_at_idle_action(RTM
+ 					|| (tr_entry->PortSecured != WPA_802_1X_PORT_SECURED))
+ #endif /* DOT11W_PMF_SUPPORT */
+ 				{
++#ifdef DOT11_SAE_SUPPORT
++					pEntry->SecConfig.sae_authenticated = FALSE;
++#endif /* DOT11_SAE_SUPPORT */
+ 					pEntry->AuthState = AS_AUTH_OPEN;
+ 					/*According to specific, if it already in SST_ASSOC, it can not go back */
+ 					if (pEntry->Sst != SST_ASSOC)
+--- a/mt_wifi/embedded/include/oid.h
++++ b/mt_wifi/embedded/include/oid.h
+@@ -907,6 +907,7 @@ typedef struct _AP_BSSID_INFO {
+ 	UCHAR PMK[LEN_MAX_PMK];
+ 	ULONG RefreshTime;
+ 	BOOLEAN is_ft;
++	BOOLEAN is_sae;
+ 	BOOLEAN Valid;
+ } AP_BSSID_INFO, *PAP_BSSID_INFO;
+ 
+--- a/mt_wifi/embedded/include/security/sec_cmm.h
++++ b/mt_wifi/embedded/include/security/sec_cmm.h
+@@ -526,6 +526,8 @@ typedef struct _SECURITY_CONFIG {
+ 	struct pwd_id_list pwd_id_list_head;
+ 	struct sae_capability sae_cap;
+ 	UCHAR sae_conn_type;
++	BOOLEAN sae_authenticated;
++	UCHAR sae_pmkid[LEN_PMKID];
+ 	struct sae_pt *pt_list;
+ 	struct sae_pk_cfg sae_pk;
+ 	NDIS_SPIN_LOCK ptlist_lock;
+--- a/mt_wifi/embedded/security/cmm_wpa.c
++++ b/mt_wifi/embedded/security/cmm_wpa.c
+@@ -6813,6 +6813,9 @@ VOID PeerPairMsg4Action(
+ 	pEntry->PrivacyFilter = Ndis802_11PrivFilterAcceptAll;
+ 	pHandshake4Way->WpaState = AS_PTKINITDONE;
+ 	pHandshake4Way->RequestReplayValid = FALSE;
++#ifdef DOT11_SAE_SUPPORT
++	pSecConfig->sae_authenticated = FALSE;
++#endif /* DOT11_SAE_SUPPORT */
+ 	pHandshake4Way->GTKState = REKEY_ESTABLISHED;
+ 	/* update GroupKeyId to indicate rekey success with this key id */
+ 	pSecConfig->GroupKeyId = pEntry->wdev->SecConfig.GroupKeyId;
+--- a/mt_wifi/embedded/fsm/ap_mgmt_assoc.c
++++ b/mt_wifi/embedded/fsm/ap_mgmt_assoc.c
+@@ -26,6 +26,7 @@
+  */
+ 
+ #include "rt_config.h"
++#include <crypto/utils.h>
+ 
+ 
+ extern UCHAR	CISCO_OUI[];
+@@ -506,6 +507,58 @@ if (ie_list->ExtCapInfo.dot11MSCSActivat
+ }
+ 
+ 
++#ifdef DOT11_SAE_SUPPORT
++static USHORT ap_validate_sae_assoc(
++	IN RTMP_ADAPTER *pAd,
++	IN MAC_TABLE_ENTRY *pEntry,
++	IN IE_LISTS *ie_list)
++{
++	struct _SECURITY_CONFIG *pSecConfig = &pEntry->SecConfig;
++	NDIS_AP_802_11_PMKID *pPMKIDCache = &pAd->ApCfg.PMKIDCache;
++	SAE_INSTANCE *pSaeIns;
++	UCHAR *pmkid;
++	UINT8 count = 0;
++
++	pmkid = WPA_ExtractSuiteFromRSNIE(ie_list->RSN_IE, ie_list->RSNIE_Len,
++		PMKID_LIST, &count);
++	if (pmkid) {
++		PAP_BSSID_INFO pPMKSA;
++		ULONG now;
++		INT cacheidx;
++
++		cacheidx = RTMPValidatePMKIDCache(pPMKIDCache,
++			pEntry->func_tb_idx, pEntry->Addr, pmkid);
++		if (cacheidx == INVALID_PMKID_IDX)
++			return MLME_INVALID_PMKID;
++
++		pPMKSA = &pPMKIDCache->BSSIDInfo[cacheidx];
++		NdisGetSystemUpTime(&now);
++		if (!pPMKSA->is_sae || RTMP_TIME_AFTER(now, pPMKSA->RefreshTime +
++		    pAd->ApCfg.MBSSID[pEntry->func_tb_idx].PMKCachePeriod))
++			return MLME_INVALID_PMKID;
++
++		/* Keep the selected key independent of subsequent cache replacement. */
++		NdisMoveMemory(pSecConfig->PMK, pPMKSA->PMK, LEN_PMK);
++		NdisMoveMemory(pSecConfig->sae_pmkid, pPMKSA->PMKID, LEN_PMKID);
++		pSecConfig->pmkid = pSecConfig->sae_pmkid;
++		pSecConfig->pmk_cache = pSecConfig->PMK;
++		return MLME_SUCCESS;
++	}
++
++	if (!pSecConfig->sae_authenticated)
++		return MLME_INVALID_PMKID;
++
++	pSaeIns = search_sae_instance(&pAd->SaeCfg, pEntry->wdev->bssid, pEntry->Addr);
++	if (!pSaeIns || !pSaeIns->valid || pSaeIns->removable ||
++	    pSaeIns->state != SAE_ACCEPTED ||
++	    !pSaeIns->own_commit_scalar || !pSaeIns->peer_commit_scalar ||
++	    crypto_memneq(pSaeIns->pmk, pSecConfig->PMK, LEN_PMK))
++		return MLME_INVALID_PMKID;
++
++	return MLME_SUCCESS;
++}
++#endif /* DOT11_SAE_SUPPORT */
++
+ /*
+     ==========================================================================
+     Description:
+@@ -636,64 +689,27 @@ static USHORT APBuildAssociation
+ 							      &pEntry->SecConfig,
+ 							      &ie_list->RSN_IE[0],
+ 							      ie_list->RSNIE_Len);
++				if (StatusCode == MLME_SUCCESS
+ #ifdef DOT11R_FT_SUPPORT
+-				if (!IS_FT_STA(pEntry)) /* IS_FT_RSN_STA should be use at 4-way only due to rnsie is assigned at assoc state */
+-#endif
+-				{
+-#ifndef HOSTAPD_WPA3_SUPPORT
+-#ifdef DOT11_SAE_SUPPORT
+-					INT cacheidx;
+-
+-					if ((StatusCode == MLME_SUCCESS)
+-						&& IS_AKM_WPA3PSK(pEntry->SecConfig.AKMMap)
+-						&& (is_rsne_pmkid_cache_match(ie_list->RSN_IE,
+-									   ie_list->RSNIE_Len,
+-									   &pAd->ApCfg.PMKIDCache,
+-									   pEntry->func_tb_idx,
+-									   pEntry->Addr,
+-									   &cacheidx))
+-						&& (cacheidx == INVALID_PMKID_IDX))
+-						StatusCode = MLME_INVALID_PMKID;
+-					else if ((StatusCode == MLME_SUCCESS)
+-						&& IS_AKM_WPA3PSK(pEntry->SecConfig.AKMMap)
+-						&& !sae_get_pmk_cache(&pAd->SaeCfg, wdev->bssid, pEntry->Addr, NULL, NULL))
+-						StatusCode = MLME_INVALID_PMKID;
+-
+-#endif /* DOT11_SAE_SUPPORT */
+-#else
+-				if (pAd->CommonCfg.bHostapdDisabled) {
++					/* IS_FT_RSN_STA needs the RSNIE assigned at association. */
++					&& !IS_FT_STA(pEntry)
++#endif /* DOT11R_FT_SUPPORT */
++#ifdef HOSTAPD_WPA3_SUPPORT
++					&& pAd->CommonCfg.bHostapdDisabled
++#endif /* HOSTAPD_WPA3_SUPPORT */
++				) {
+ #ifdef DOT11_SAE_SUPPORT
+-					INT cacheidx;
+-
+-					if ((StatusCode == MLME_SUCCESS)
+-					&& IS_AKM_WPA3PSK(pEntry->SecConfig.AKMMap)
+-					&& (is_rsne_pmkid_cache_match(ie_list->RSN_IE,
+-					ie_list->RSNIE_Len,
+-					&pAd->ApCfg.PMKIDCache,
+-					pEntry->func_tb_idx,
+-					pEntry->Addr,
+-					&cacheidx))
+-					&& (cacheidx == INVALID_PMKID_IDX))
+-						StatusCode = MLME_INVALID_PMKID;
+-					else if ((StatusCode == MLME_SUCCESS)
+-					&& IS_AKM_WPA3PSK(pEntry->SecConfig.AKMMap)
+-					&& !sae_get_pmk_cache(&pAd->SaeCfg, wdev->bssid, pEntry->Addr, NULL, NULL))
+-						StatusCode = MLME_UNSPECIFY_FAIL;
++					if (IS_AKM_WPA3PSK_Entry(pEntry))
++						StatusCode = ap_validate_sae_assoc(pAd, pEntry,
++							ie_list);
+ #endif /* DOT11_SAE_SUPPORT */
+-				}
+-#endif /*HOSTAPD_WPA3_SUPPORT*/
+ #ifdef CONFIG_OWE_SUPPORT
+-#ifdef HOSTAPD_WPA3_SUPPORT
+-				if (pAd->CommonCfg.bHostapdDisabled)
+-#endif /* HOSTAPD_WPA3_SUPPORT */
+-				{
+ 					if (StatusCode == MLME_SUCCESS && IS_AKM_OWE_Entry(pEntry))
+ 						StatusCode = owe_pmkid_ecdh_process(pAd, pEntry,
+ 							ie_list->RSN_IE, ie_list->RSNIE_Len,
+ 							&ie_list->ecdh_ie, &ie_list->owe_rsp);
+-				}
+ #endif /* CONFIG_OWE_SUPPORT */
+-			}
++				}
+ 
+ 
+ #ifndef HOSTAPD_WPA3_SUPPORT
+@@ -1585,6 +1601,9 @@ static VOID ap_cmm_peer_assoc_req_action
+ #endif /* DOT1X_SUPPORT */
+ 		NDIS_802_11_PRIVACY_FILTER privacy;
+ 		UCHAR *pmkid, *pmk_cache;
++#ifdef DOT11_SAE_SUPPORT
++		UCHAR sae_pmkid[LEN_PMKID];
++#endif /* DOT11_SAE_SUPPORT */
+ 		UCHAR pmk[LEN_MAX_PMK];
+ 		UCHAR rsn_ie[MAX_LEN_OF_RSNIE], rsn_len;
+ #ifdef DOT11W_PMF_SUPPORT
+@@ -2079,6 +2098,9 @@ static VOID ap_cmm_peer_assoc_req_action
+ 	prev.ieee8021x = pEntry->SecConfig.IEEE8021X;
+ #endif /* DOT1X_SUPPORT */
+ 	prev.key_deri_alg = pEntry->SecConfig.key_deri_alg;
++#ifdef DOT11_SAE_SUPPORT
++	NdisMoveMemory(prev.sae_pmkid, pEntry->SecConfig.sae_pmkid, LEN_PMKID);
++#endif /* DOT11_SAE_SUPPORT */
+ 	prev.pmkid = pEntry->SecConfig.pmkid;
+ 	prev.pmk_cache = pEntry->SecConfig.pmk_cache;
+ 	NdisMoveMemory(prev.pmk, pEntry->SecConfig.PMK, sizeof(prev.pmk));
+@@ -3042,6 +3064,11 @@ SendAssocResponse:
+ 
+ 	if (StatusCode == MLME_SUCCESS && pEntry->Sst == SST_ASSOC) {
+ 		restore_assoc = FALSE;
++#ifdef DOT11_SAE_SUPPORT
++		if (!IS_AKM_WPA3PSK_Entry(pEntry) ||
++		    is_pmkid_cache_in_sec_config(&pEntry->SecConfig))
++			pEntry->SecConfig.sae_authenticated = FALSE;
++#endif /* DOT11_SAE_SUPPORT */
+ 		if (replace_key) {
+ 			ASIC_SEC_INFO key = {0};
+ 
+@@ -3365,7 +3392,8 @@ assoc_post:
+ 			if (IS_AKM_PSK_Entry(pEntry)) {
+ 				INT cacheidx;
+ 
+-				if (is_rsne_pmkid_cache_match(ie_list->RSN_IE,
++				if (!IS_AKM_WPA3PSK_Entry(pEntry) && !IS_AKM_OWE_Entry(pEntry) &&
++				    is_rsne_pmkid_cache_match(ie_list->RSN_IE,
+ 							      ie_list->RSNIE_Len,
+ 							      &pAd->ApCfg.PMKIDCache,
+ 							      pEntry->func_tb_idx,
+@@ -3565,6 +3593,9 @@ LabelOK:
+ 		pEntry->SecConfig.IEEE8021X = prev.ieee8021x;
+ #endif /* DOT1X_SUPPORT */
+ 		pEntry->SecConfig.key_deri_alg = prev.key_deri_alg;
++#ifdef DOT11_SAE_SUPPORT
++		NdisMoveMemory(pEntry->SecConfig.sae_pmkid, prev.sae_pmkid, LEN_PMKID);
++#endif /* DOT11_SAE_SUPPORT */
+ 		pEntry->SecConfig.pmkid = prev.pmkid;
+ 		pEntry->SecConfig.pmk_cache = prev.pmk_cache;
+ 		NdisMoveMemory(pEntry->SecConfig.PMK, prev.pmk, sizeof(prev.pmk));

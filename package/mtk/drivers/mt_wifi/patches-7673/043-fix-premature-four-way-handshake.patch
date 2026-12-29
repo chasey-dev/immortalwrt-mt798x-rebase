@@ -1,0 +1,74 @@
+From: chasey-dev <ellenyoung0912@gmail.com>
+Subject: [PATCH] mtk: mt_wifi: check the PMK before sending EAPOL-Key message 1
+
+EAPOL-Start can arrive before the station has a PMK or the handshake
+addresses are set. Starting the four-way handshake then resets the
+replay counter and builds message 1 with incomplete state.
+
+Check the association, addresses and PMK before resetting the counter
+and again when building message 1 for a retry. Check the cached PMK
+when the PMKID KDE selects a PMKSA. Initial 802.1X authentication
+can still start without a PMK.
+
+Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
+---
+--- a/mt_wifi/embedded/security/cmm_wpa.c
++++ b/mt_wifi/embedded/security/cmm_wpa.c
+@@ -5076,6 +5076,37 @@ LabelErr:
+ }
+ 
+ 
++static BOOLEAN wpa_pair_msg1_ready(struct _SECURITY_CONFIG *sec)
++{
++	UCHAR *pmk = sec->PMK;
++	UINT8 pmk_len = LEN_PMK;
++
++	if (MAC_ADDR_EQUAL(sec->Handshake.AAddr, ZERO_MAC_ADDR) ||
++	    MAC_ADDR_EQUAL(sec->Handshake.SAddr, ZERO_MAC_ADDR))
++		return FALSE;
++
++#ifdef CONFIG_AP_SUPPORT
++	/* A cache hit supplies the PMK while constructing the PMKID KDE. */
++	if (is_pmkid_cache_in_sec_config(sec)) {
++		if (IS_AKM_WPA2(sec->AKMMap) || IS_AKM_WPA3_192BIT(sec->AKMMap) ||
++			IS_AKM_OWE(sec->AKMMap))
++			pmk = sec->pmk_cache;
++#ifdef DOT11W_PMF_SUPPORT
++		if (sec->PmfCfg.UsePMFConnect && IS_AKM_WPA3PSK(sec->AKMMap))
++			pmk = sec->pmk_cache;
++#ifdef DPP_SUPPORT
++		if (sec->PmfCfg.UsePMFConnect && IS_AKM_DPP(sec->AKMMap))
++			pmk = sec->pmk_cache;
++#endif /* DPP_SUPPORT */
++#endif /* DOT11W_PMF_SUPPORT */
++	}
++#endif /* CONFIG_AP_SUPPORT */
++	if (IS_AKM_SHA384(sec->AKMMap) || sec->key_deri_alg == SEC_KEY_DERI_SHA384)
++		pmk_len = LEN_PMK_SHA384;
++
++	return memchr_inv(pmk, 0, pmk_len) != NULL;
++}
++
+ VOID WPABuildPairMsg1(
+ 	IN PRTMP_ADAPTER pAd,
+ 	IN struct _SECURITY_CONFIG *pSecConfig,
+@@ -5117,6 +5148,9 @@ VOID WPABuildPairMsg1(
+ 	}
+ 
+ #endif /* CONFIG_AP_SUPPORT */
++	if (pEntry->Sst != SST_ASSOC || !wpa_pair_msg1_ready(pSecConfig))
++		return;
++
+ 	pHandshake4Way = &pSecConfig->Handshake;
+ 	MTWF_DBG(pAd, DBG_CAT_SEC, DBG_SUBCAT_ALL, DBG_LVL_INFO,
+ 			"STA(:"MACSTR"), WpaState(%d)\n",
+@@ -7390,6 +7424,9 @@ static VOID WpaEAPOLStartAction(
+ 			|| (IS_AKM_WPA2(pSecConfig->AKMMap) && (is_pmkid_cache_in_sec_config(pSecConfig)))
+ 			|| (IS_AKM_WPA3_192BIT(pSecConfig->AKMMap) && (is_pmkid_cache_in_sec_config(pSecConfig)))
+ 			|| (IS_AKM_OWE(pSecConfig->AKMMap) && (is_pmkid_cache_in_sec_config(pSecConfig))))) {
++		if (pEntry->Sst != SST_ASSOC || !wpa_pair_msg1_ready(pSecConfig))
++			return;
++
+ 		pEntry->PrivacyFilter = Ndis802_11PrivFilter8021xWEP;
+ 		NdisZeroMemory(pSecConfig->Handshake.ReplayCounter, LEN_KEY_DESC_REPLAY);
+ 		pSecConfig->Handshake.MsgRetryCounter = 0;

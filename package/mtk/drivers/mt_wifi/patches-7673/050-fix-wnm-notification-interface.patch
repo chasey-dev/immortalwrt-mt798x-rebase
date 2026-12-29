@@ -1,0 +1,77 @@
+From: chasey-dev <ellenyoung0912@gmail.com>
+Subject: [PATCH] mtk: mt_wifi: validate WNM notification requests
+
+With MAP R2 enabled, ReceiveWNMNotifyReq() can match a BSSID
+without a network device and pass NULL to SendWNMNotifyEvent().
+Limit the search to configured BSSes and return if the matching
+BSS has no network device.
+
+An optional element needs a two-byte header. A vendor element must
+also contain the OUI and its type before the MBO parser can use it.
+
+The check for the extra byte carrying the MBO cellular data
+capability is taken from a patch posted by hanwckf.
+
+Link: https://github.com/hanwckf/immortalwrt-mt798x/commit/07a9d298f2bba66b1e274bf4b8b1949d920ad8d1
+Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
+---
+--- a/mt_wifi/embedded/common/wnm.c
++++ b/mt_wifi/embedded/common/wnm.c
+@@ -3522,7 +3522,6 @@ VOID ReceiveWNMNotifyReq(IN PRTMP_ADAPTE
+ #ifdef MAP_R2
+ 	PNET_DEV NetDev = NULL;
+ 	ULONG VarLen = 0;
+-	PWNM_CTRL pWNMCtrl = NULL;
+ 	UCHAR APIndex;
+ #endif
+ #ifdef MBO_SUPPORT
+@@ -3550,19 +3549,15 @@ OptionalElementLen = (UINT)Elem->MsgLen
+ 
+ 
+ #ifdef MAP_R2
+-	for (APIndex = 0; APIndex < MAX_MBSSID_NUM(pAd); APIndex++) {
++	for (APIndex = 0; APIndex < pAd->ApCfg.BssidNum; APIndex++) {
+ 		if (MAC_ADDR_EQUAL(WNMFrame->Hdr.Addr3, pAd->ApCfg.MBSSID[APIndex].wdev.bssid)) {
+-			pWNMCtrl = &pAd->ApCfg.MBSSID[APIndex].WNMCtrl;
++			NetDev = pAd->ApCfg.MBSSID[APIndex].wdev.if_dev;
+ 			break;
+ 		}
+ 	}
+ 
+-	if (!pWNMCtrl) {
+-		MTWF_DBG(pAd, DBG_CAT_PROTO, CATPROTO_WNM, DBG_LVL_ERROR, "Can not find Peer Control\n");
++	if (!NetDev)
+ 		return;
+-	}
+-
+-	NetDev = pAd->ApCfg.MBSSID[APIndex].wdev.if_dev;
+ 
+ 	VarLen = Elem->MsgLen -
+ 		(sizeof(HEADER_802_11) + sizeof(WNMFrame->Category));
+@@ -3573,7 +3568,7 @@ OptionalElementLen = (UINT)Elem->MsgLen
+ 							 VarLen);
+ #endif
+ 
+-	while ((pos+1) <= OptionalElementLen) {
++	while (pos + 2 <= OptionalElementLen) {
+ 		ElementID = WNMFrame->u.WNM_NOTIFY_REQ.Variable[pos];
+ 		ElementLen = WNMFrame->u.WNM_NOTIFY_REQ.Variable[pos+1];
+ 
+@@ -3586,6 +3581,8 @@ OptionalElementLen = (UINT)Elem->MsgLen
+ 
+ 		switch (ElementID) {
+ 		case IE_VENDOR_SPECIFIC:
++			if (ElementLen < 4)
++				break;
+ 			if (NdisEqualMemory(wfa_oui, &WNMFrame->u.WNM_NOTIFY_REQ.Variable[pos], 3)) {
+ #ifdef MBO_SUPPORT
+ 				UINT8 ouiType = WNMFrame->u.WNM_NOTIFY_REQ.Variable[pos+3];
+@@ -3604,6 +3601,8 @@ OptionalElementLen = (UINT)Elem->MsgLen
+ 							, bIndicateNPC);
+ 						break;
+ 					case MBO_OUI_CELLULAR_DATA_CAPABILITY:
++						if (ElementLen < 5)
++							break;
+ 						MboStaInfoCDC.cdc = WNMFrame->u.WNM_NOTIFY_REQ.Variable[pos+4];
+ 						MboStaInfoCDC.npc_num = 0;
+ 						MboIndicateStaInfoToDaemon(pAd

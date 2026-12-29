@@ -1,0 +1,57 @@
+From: chasey-dev <ellenyoung0912@gmail.com>
+Subject: [PATCH] mtk: mt_wifi: validate channel switch wrapper subelements
+
+The beacon and probe response parser skips the rest of the
+channel switch wrapper if the first subelement is unrecognized.
+This can hide a Wide Bandwidth Channel Switch subelement.
+
+Walk the wrapper one subelement at a time using unsigned lengths.
+Read the length only when both header bytes are present.
+
+Check each subelement against the remaining wrapper length and
+require an exact size match before copying the wide bandwidth
+information. Both checks are based on a patch from hanwckf.
+
+Link: https://github.com/hanwckf/immortalwrt-mt798x/commit/07a9d298f2bba66b1e274bf4b8b1949d920ad8d1
+Signed-off-by: chasey-dev <ellenyoung0912@gmail.com>
+---
+--- a/mt_wifi/embedded/common/cmm_sanity.c
++++ b/mt_wifi/embedded/common/cmm_sanity.c
+@@ -1404,25 +1404,28 @@ BOOLEAN PeerBeaconAndProbeRspSanity(
+ 			break;
+ 
+ 		case IE_CH_SWITCH_WRAPPER: {
+-			INT8 ch_sw_wrp_len = pEid->Len;
++			UINT ch_sw_wrp_len = pEid->Len;
+ 			UCHAR *subelement = &pEid->Octet[0];
+-			INT8		len_subelement = 0;
+ 
+-			while (ch_sw_wrp_len > 0) {
+-				len_subelement = *(subelement + 1);
++			while (ch_sw_wrp_len >= 2) {
++				UINT len_subelement = subelement[1];
++
++				if (len_subelement + 2 > ch_sw_wrp_len)
++					break;
+ 
+ 				if (*subelement == IE_WIDE_BW_CH_SWITCH) {
+-					subelement += 2;
+-					NdisMoveMemory(&ie_list->cmm_ies.wb_info, subelement, len_subelement);
++					if (len_subelement != sizeof(ie_list->cmm_ies.wb_info))
++						break;
++					NdisMoveMemory(&ie_list->cmm_ies.wb_info,
++						subelement + 2, len_subelement);
+ 					MTWF_DBG(pAd, DBG_CAT_MLME, DBG_SUBCAT_ALL, DBG_LVL_DEBUG,
+ 						"%s:%d Rx IE_WIDE_BW_CH_SWITCH, width:%u, CCFS0:%u, CCFS1%u\n", __func__,
+ 						__LINE__, ie_list->cmm_ies.wb_info.new_ch_width, ie_list->cmm_ies.wb_info.center_freq_1,
+ 						ie_list->cmm_ies.wb_info.center_freq_2);
+ 					break;
+-				} else {
+-					subelement  += ch_sw_wrp_len;
+-					ch_sw_wrp_len -= ch_sw_wrp_len;
+ 				}
++				subelement += 2 + len_subelement;
++				ch_sw_wrp_len -= 2 + len_subelement;
+ 			}
+ 		}
+ 		break;

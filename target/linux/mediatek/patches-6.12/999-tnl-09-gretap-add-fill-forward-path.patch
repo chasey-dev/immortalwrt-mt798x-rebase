@@ -1,0 +1,98 @@
+---
+[v1] gretap: Add fill_forward_path support for NPU tunnel flow offload
+
+Implement gre_tap_fill_forward_path() to enable GRETAP tunnel hardware
+flow offload through the NPU. The function fills struct net_device_path
+with the GRETAP tunnel parameters required by the NPU:
+  - Outer IPv4 src/dst address, resolved with the same route lookup as
+    ip_tunnel_bind_dev() (saddr may be unset in the tunnel params)
+  - Source and destination MAC addresses of the outer header, from the
+    outer route's neighbour, which must be NUD_VALID
+
+GRE key, checksum and sequence are not supported by NPU yet, so such
+tunnels are rejected and stay on the software path. collect_md tunnels
+are not supported either.
+
+The callback is registered as ndo_fill_forward_path in
+gre_tap_netdev_ops, and hands the lower device back to the forward path
+walk.
+
+---
+v1: Add GRETAP fill_forward_path for NPU flow offload
+---
+
+--- a/net/ipv4/ip_gre.c
++++ b/net/ipv4/ip_gre.c
+@@ -1330,6 +1330,64 @@ static int gre_tap_init(struct net_devic
+ 	return ip_tunnel_init(dev);
+ }
+ 
++static int gre_tap_fill_forward_path(struct net_device_path_ctx *ctx,
++				     struct net_device_path *path)
++{
++	struct ip_tunnel *tunnel = netdev_priv(ctx->dev);
++	const struct iphdr *iph = &tunnel->parms.iph;
++	struct neighbour *n;
++	struct flowi4 fl4;
++	struct rtable *rt;
++
++	path->type = DEV_PATH_GRETAP;
++	if (!mtk_flow_tnl_offloadable || !mtk_flow_tnl_offloadable(path))
++		return -EOPNOTSUPP;
++
++	if (tunnel->collect_md || !iph->daddr)
++		return -EOPNOTSUPP;
++
++	if (test_bit(IP_TUNNEL_KEY_BIT, tunnel->parms.o_flags) ||
++	    test_bit(IP_TUNNEL_CSUM_BIT, tunnel->parms.o_flags) ||
++	    test_bit(IP_TUNNEL_SEQ_BIT, tunnel->parms.o_flags))
++		return -EOPNOTSUPP;
++
++	ip_tunnel_init_flow(&fl4, iph->protocol, iph->daddr,
++			    iph->saddr, tunnel->parms.o_key,
++			    iph->tos & INET_DSCP_MASK, tunnel->net,
++			    tunnel->parms.link, tunnel->fwmark, 0, 0);
++
++	rt = ip_route_output_key(tunnel->net, &fl4);
++	if (IS_ERR(rt))
++		return PTR_ERR(rt);
++
++	n = dst_neigh_lookup(&rt->dst, &fl4.daddr);
++	if (!n)
++		goto err_put_rt;
++
++	if (!(READ_ONCE(n->nud_state) & NUD_VALID)) {
++		neigh_release(n);
++		goto err_put_rt;
++	}
++
++	neigh_ha_snapshot(path->tunnel.h_dest, n, n->dev);
++	memcpy(path->tunnel.h_source, n->dev->dev_addr, ETH_ALEN);
++	path->tunnel.sip.ip = fl4.saddr;
++	path->tunnel.dip.ip = fl4.daddr;
++
++	path->dev = ctx->dev;
++	ctx->dev = n->dev;
++
++	neigh_release(n);
++	ip_rt_put(rt);
++
++	return 0;
++
++err_put_rt:
++	ip_rt_put(rt);
++
++	return -EHOSTUNREACH;
++}
++
+ static const struct net_device_ops gre_tap_netdev_ops = {
+ 	.ndo_init		= gre_tap_init,
+ 	.ndo_uninit		= ip_tunnel_uninit,
+@@ -1340,6 +1398,7 @@ static const struct net_device_ops gre_t
+ 	.ndo_get_stats64	= dev_get_tstats64,
+ 	.ndo_get_iflink		= ip_tunnel_get_iflink,
+ 	.ndo_fill_metadata_dst	= gre_fill_metadata_dst,
++	.ndo_fill_forward_path	= gre_tap_fill_forward_path,
+ };
+ 
+ static int erspan_tunnel_init(struct net_device *dev)

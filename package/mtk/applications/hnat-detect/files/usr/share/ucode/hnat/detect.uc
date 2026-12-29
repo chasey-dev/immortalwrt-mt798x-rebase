@@ -108,11 +108,11 @@ function resolve_zone_endpoints(zone) {
 }
 
 /* Prefer switch prefixes or port names, then GMAC roots. */
-function get_lan_names(endpoints) {
+function get_lan_names(endpoints, gmac_endpoints) {
 	let ports = filter(endpoints, dev => sysnet.is_switch_port_on_gmac(dev, roots));
 	let gmacs = filter(endpoints, dev => index(roots, dev) >= 0);
 	let names = uniq([
-		...map(ports, dev => sysnet.get_switch_prefix(dev, roots) || dev),
+		...map(ports, dev => sysnet.get_switch_prefix(dev, roots, gmac_endpoints) || dev),
 		...gmacs,
 	]);
 
@@ -152,7 +152,9 @@ let wan_name = wan_phys[0] || wan_ports[0] || wan_gmacs[0] || null;
  * Prefer a switch prefix (or port name), otherwise a GMAC root in the primary source.
  * WAN may share the LAN prefix. No LAN -> keep GMAC settings and continue Rx PPD cleanup.
  */
-let lan_name = get_lan_names(lan_eps)[0] || null;
+let gmac_endpoints = filter(roots, dev =>
+	index(all_lan_eps, dev) >= 0 || index(wan_eps, dev) >= 0);
+let lan_name = get_lan_names(lan_eps, gmac_endpoints)[0] || null;
 
 if (!lan_name)
 	log.warn('skip: cannot resolve LAN endpoint safely');
@@ -163,7 +165,7 @@ if (!lan_name)
  */
 let lan2_name = '/';
 if (lan_name) {
-	for (let name in get_lan_names(all_lan_eps)) {
+	for (let name in get_lan_names(all_lan_eps, gmac_endpoints)) {
 		if (index(name, lan_name) == 0)
 			continue;
 		lan2_name = name;

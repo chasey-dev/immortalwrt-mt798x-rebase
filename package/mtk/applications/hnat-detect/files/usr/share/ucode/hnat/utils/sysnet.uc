@@ -177,18 +177,18 @@ export function resolve_gmac_endpoint(dev, roots) {
 };
 
 /*
- * Compute a safe numeric prefix for switch ports (e.g. lan1/lan2 -> "lan").
- * Every matching netdev must be a switch port on an MTK GMAC.
- * This avoids accidentally matching Wi-Fi/USB/etc.
+ * Strip the numeric suffix (e.g. lan1 -> lan) only if every device with
+ * that prefix is a switch port on an MTK GMAC or a listed GMAC endpoint.
  */
-export function get_switch_prefix(port, roots) {
+export function get_switch_prefix(port, roots, gmac_endpoints) {
     let m = match(port, /^([A-Za-z_-]+)[0-9]+$/);
     if (!m) return null;
     let pref = m[1];
 
-    /* Do not include devices outside the supported GMAC topology. */
     for (let d in get_net_devices()) {
-        if (index(d, pref) == 0 && !is_switch_port_on_gmac(d, roots))
+        if (index(d, pref) != 0 || index(gmac_endpoints, d) >= 0)
+            continue;
+        if (!is_switch_port_on_gmac(d, roots))
             return null;
     }
 

@@ -42,6 +42,7 @@ PKG_BUILD_PARALLEL:=1
 
 include $(INCLUDE_DIR)/package.mk
 
+TAR_OPTIONS += --exclude=mt_wifi/include/hw_ctrl/mcu_hdr
 TAR_CMD=$(HOST_TAR) -C $(1)/ $(TAR_OPTIONS)
 
 define KernelPackage/mt_hwifi
@@ -508,8 +509,14 @@ define Build/FirmwareHeaders
 endef
 
 define Build/Compile
-# Hide the libc strlcpy declaration from bin2h.
+# bin2h may exit successfully without regenerating all firmware headers.
+# Avoid removing headers from an external source tree.
+	if [ ! -L "$(PKG_BUILD_DIR)" ]; then \
+		rm -rf $(PKG_BUILD_DIR)/mt_wifi/include/hw_ctrl/mcu_hdr; \
+	fi
 ifeq ($(CONFIG_MTK_HWIFI_FW_HDR_SUPPORT),y)
+	$(INSTALL_DIR) $(PKG_BUILD_DIR)/mt_wifi/include/hw_ctrl/mcu_hdr
+# Hide the libc strlcpy declaration from bin2h.
 	$(HOSTCC) $(HOST_CFLAGS) -D_POSIX_C_SOURCE=200809L \
 		-o $(PKG_BUILD_DIR)/mt_wifi/tools/bin2h \
 		$(PKG_BUILD_DIR)/mt_wifi/tools/bin2h.c $(HOST_LDFLAGS)

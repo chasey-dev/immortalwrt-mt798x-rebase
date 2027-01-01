@@ -1,0 +1,43 @@
+Subject: [PATCH] net: mediatek: hnat: clear leftover tag on ext device ingress
+
+The ingress hooks for non-WHNAT ext devices reset only two fields of
+the tag at skb->head before marking it valid. The other fields keep
+whatever the memory held before.
+
+Once such a packet is freed, its buffer can be reused for a packet sent
+by the router itself. The egress hook then takes the leftover entry and
+reason for a PPE result and may drop the packet. TCP retransmissions
+use the same buffer, so the connection stalls.
+
+Clear the whole tag first. Packets coming back from the PPE pass these
+hooks a second time with a valid entry and reason, so leave them alone.
+
+--- a/drivers/net/ethernet/mediatek/mtk_hnat/hnat_nf_hook.c
++++ b/drivers/net/ethernet/mediatek/mtk_hnat/hnat_nf_hook.c
+@@ -1502,6 +1502,8 @@ mtk_hnat_ipv6_nf_pre_routing(void *priv, struct sk_buf
+ 			 unlikely(skb_cow(skb, FOE_INFO_LEN + ETH_HLEN)))
+ 			return NF_ACCEPT;
+ 
++		if (!is_from_extge(skb))
++			memset(skb_hnat_info(skb), 0, sizeof(struct hnat_desc));
+ 		skb_hnat_alg(skb) = 0;
+ 		skb_hnat_filled(skb) = 0;
+ 		skb_hnat_magic_tag(skb) = HNAT_MAGIC_TAG;
+@@ -1634,6 +1636,8 @@ mtk_hnat_ipv4_nf_pre_routing(void *priv, struct sk_buf
+ 			 unlikely(skb_cow(skb, FOE_INFO_LEN + ETH_HLEN)))
+ 			return NF_ACCEPT;
+ 
++		if (!is_from_extge(skb))
++			memset(skb_hnat_info(skb), 0, sizeof(struct hnat_desc));
+ 		skb_hnat_alg(skb) = 0;
+ 		skb_hnat_filled(skb) = 0;
+ 		skb_hnat_magic_tag(skb) = HNAT_MAGIC_TAG;
+@@ -1832,6 +1836,8 @@ mtk_hnat_br_nf_local_in(void *priv, struct sk_buff *sk
+ 			 unlikely(skb_cow(skb, FOE_INFO_LEN + ETH_HLEN)))
+ 			return NF_ACCEPT;
+ 
++		if (!is_from_extge(skb))
++			memset(skb_hnat_info(skb), 0, sizeof(struct hnat_desc));
+ 		skb_hnat_alg(skb) = 0;
+ 		skb_hnat_filled(skb) = 0;
+ 		skb_hnat_magic_tag(skb) = HNAT_MAGIC_TAG;
